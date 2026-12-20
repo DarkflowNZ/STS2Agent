@@ -81,7 +81,10 @@ internal interface ILlmClientFactory
 
 internal sealed class DefaultLlmClientFactory : ILlmClientFactory
 {
-    private static readonly HttpClient SharedHttp = new()
+    private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    })
     {
         Timeout = Timeout.InfiniteTimeSpan
     };

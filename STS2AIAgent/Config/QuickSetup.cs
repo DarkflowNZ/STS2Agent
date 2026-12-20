@@ -81,11 +81,16 @@ internal static class QuickSetup
         var endpoint = copy.FindEndpoint(model.EndpointId);
         if (endpoint == null)
         {
-            endpoint = new LlmEndpoint { Id = "quick-start" };
+            var endpointId = "quick-start";
+            for (var suffix = 2; copy.FindEndpoint(endpointId) != null; suffix++) endpointId = "quick-start-" + suffix;
+            endpoint = new LlmEndpoint { Id = endpointId };
             copy.Endpoints.Add(endpoint);
             model.EndpointId = endpoint.Id;
         }
-        var sameEndpoint = endpoint.BaseUrl.TrimEnd('/') == url.TrimEnd('/');
+        var sameEndpoint = string.Equals(
+            (endpoint.BaseUrl ?? string.Empty).TrimEnd('/'),
+            url.TrimEnd('/'),
+            StringComparison.OrdinalIgnoreCase);
         endpoint.Name = provider.Name;
         endpoint.BaseUrl = url;
         endpoint.ApiKey = key.Trim();

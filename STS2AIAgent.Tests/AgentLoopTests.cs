@@ -3119,4 +3119,21 @@ internal static class GameDataExportSchemaTests
             known.SetEquals(exported),
             $"KnownCollections [{string.Join(", ", known.OrderBy(value => value, StringComparer.Ordinal))}] does not match export schema [{string.Join(", ", exported.OrderBy(value => value, StringComparer.Ordinal))}]");
     }
+
+    public static void ActJsonParser_ExtractsJsonWhenProseContainsBraces()
+    {
+        var text = "I should play {Strike} now.\n{\"action\":\"end_turn\",\"reason\":\"done\"}\nThen wait {next}.";
+        Assert.True(ActJsonParser.TryParse(text, out var json));
+        Assert.Contains("\"action\":\"end_turn\"", json, StringComparison.Ordinal);
+    }
+
+    public static void ActIndexValidator_OptionIdHintOnChooseRestOption()
+    {
+        var actions = """[{"name":"choose_rest_option","requires_index":true,"requires_target":false}]""";
+        var state = """{"screen":"REST_SITE","rest":{"options":[{"i":0,"id":"REST","enabled":true},{"i":1,"id":"SMITH","enabled":false}]}}""";
+        var error = ActIndexValidator.Validate("choose_rest_option", null, null, null, actions, state, wrongCardId: "REST");
+        Assert.NotNull(error);
+        Assert.Contains("option_id", error!.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("option_index", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

@@ -53,7 +53,13 @@ internal sealed class JevClient : IJevClient
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    private static readonly HttpClient SharedHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan
+    };
     private readonly HttpClient _http;
     private readonly TimeSpan? _requestTimeout;
 

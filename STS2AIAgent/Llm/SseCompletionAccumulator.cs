@@ -54,7 +54,7 @@ internal sealed class SseCompletionAccumulator
     /// </returns>
     public bool AppendLine(string rawLine)
     {
-        var line = rawLine.TrimEnd('\r');
+        var line = rawLine.TrimStart('\uFEFF').TrimEnd('\r');
         if (!line.StartsWith("data:", StringComparison.Ordinal))
         {
             return false;
@@ -134,15 +134,8 @@ internal sealed class SseCompletionAccumulator
             else if (choice.TryGetProperty("message", out var messageElement) && messageElement.ValueKind == JsonValueKind.Object)
             {
                 var parsed = OpenAiCompatibleClient.ParseCompletion(data);
-                if (!string.IsNullOrEmpty(parsed.Content))
-                {
-                    _content.Append(parsed.Content);
-                }
-
-                if (!string.IsNullOrEmpty(parsed.Reasoning))
-                {
-                    _reasoning.Append(parsed.Reasoning);
-                }
+                MergeMessageText(_content, parsed.Content);
+                MergeMessageText(_reasoning, parsed.Reasoning);
 
                 if (string.IsNullOrEmpty(_finishReason) && !string.IsNullOrEmpty(parsed.FinishReason))
                 {
@@ -196,8 +189,10 @@ internal sealed class SseCompletionAccumulator
             content.Append(contentElement.GetString());
         }
 
-        var reasoningText = OpenAiCompatibleClient.ReadOptionalString(delta, "reasoning_content")
-            ?? OpenAiCompatibleClient.ReadOptionalString(delta, "reasoning");
+        var reasoningContent = OpenAiCompatibleClient.ReadOptionalString(delta, "reasoning_content");
+        var reasoningText = string.IsNullOrEmpty(reasoningContent)
+            ? OpenAiCompatibleClient.ReadOptionalString(delta, "reasoning")
+            : reasoningContent;
         if (!string.IsNullOrEmpty(reasoningText))
         {
             reasoning.Append(reasoningText);
@@ -264,6 +259,26 @@ internal sealed class SseCompletionAccumulator
                     acc.Arguments.Clear().Append(argsElement.GetRawText());
                 }
             }
+        }
+    }
+
+    private static void MergeMessageText(StringBuilder target, string? incoming)
+    {
+        if (string.IsNullOrEmpty(incoming))
+        {
+            return;
+        }
+
+        if (target.Length == 0)
+        {
+            target.Append(incoming);
+            return;
+        }
+
+        var existing = target.ToString();
+        if (incoming.StartsWith(existing, StringComparison.Ordinal) && incoming.Length > existing.Length)
+        {
+            target.Append(incoming, existing.Length, incoming.Length - existing.Length);
         }
     }
 

@@ -23,8 +23,9 @@ internal static partial class Loc
     public const string Default = Chinese;
 
     private static readonly Dictionary<string, string> Table = BuildTable();
-    private static string _current = Default;
-    private static bool _hasReported;
+    private static readonly object LanguageLock = new();
+    private static volatile string _current = Default;
+    private static volatile bool _hasReported;
 
     /// <summary>Raised after the language actually changes, so views built from text can rebuild.</summary>
     public static event Action? LanguageChanged;
@@ -45,14 +46,23 @@ internal static partial class Loc
     public static void SetLanguage(string? code)
     {
         var next = IsChineseCode(code) ? Chinese : English;
-        _hasReported = true;
-        if (next == _current)
+        bool changed;
+        lock (LanguageLock)
         {
-            return;
+            _hasReported = true;
+            if (next == _current)
+            {
+                return;
+            }
+
+            _current = next;
+            changed = true;
         }
 
-        _current = next;
-        LanguageChanged?.Invoke();
+        if (changed)
+        {
+            LanguageChanged?.Invoke();
+        }
     }
 
     /// <summary>Translates a Chinese source string; unknown keys return the source unchanged.</summary>

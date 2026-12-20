@@ -177,6 +177,11 @@ internal static partial class ActIndexValidator
             return cardId;
         }
 
+        if (TryReadNonEmptyString(args, "option_id", out var optionId))
+        {
+            return optionId;
+        }
+
         if (optionIndex == null && TryReadNonEmptyString(args, "option_index", out var optionText))
         {
             return optionText;

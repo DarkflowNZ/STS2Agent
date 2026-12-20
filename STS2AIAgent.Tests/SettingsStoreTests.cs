@@ -333,5 +333,50 @@ internal static class SettingsStoreTests
         Assert.True(!string.Equals(source.Models[0].Model, "changed", StringComparison.Ordinal));
         Assert.False(source.ProactiveChatEnabled);
     }
+
+    public static void Load_CorruptFallback_DoesNotOverwriteBackupWithCorruptContent()
+    {
+        var path = NewSettingsPath();
+        const string corruptBody = "{not valid json at all";
+        const string corruptBak = "{also broken backup";
+        File.WriteAllText(path, corruptBody);
+        File.WriteAllText(path + ".bak", corruptBak);
+
+        var store = new SettingsStore(path);
+        store.Load();
+
+        Assert.Equal("fallback", store.LastNotice.Kind);
+        Assert.Equal(corruptBak, File.ReadAllText(path + ".bak"));
+        Assert.False(File.ReadAllText(path).Contains("not valid json", StringComparison.Ordinal));
+    }
+
+    public static void QuickSetup_NullBaseUrlAndExistingQuickStartId_Succeeds()
+    {
+        var settings = AgentSettings.CreateDefault();
+        settings.Endpoints[0].Id = "quick-start";
+        settings.Endpoints[0].BaseUrl = null!;
+        settings.Models[0].EndpointId = "missing-endpoint";
+
+        var updated = QuickSetup.Apply(settings, 0, "sk-quick", "deepseek-chat", string.Empty);
+
+        Assert.Equal(2, updated.Endpoints.Count);
+        Assert.Equal("quick-start-2", updated.Endpoints[1].Id);
+        Assert.Equal(updated.Endpoints[1].Id, updated.Models[0].EndpointId);
+    }
+
+    public static void FirstRunSetup_EvaluateModel_SetsConversationRole()
+    {
+        var settings = AgentSettings.CreateDefault();
+        settings.Endpoints[0].BaseUrl = "https://example.test/v1";
+        settings.Endpoints[0].ApiKey = "sk-test";
+        settings.Models[0].Model = "test-model";
+        settings.PlayModelId = settings.Models[0].Id;
+        settings.ConversationModelId = settings.Models[0].Id;
+
+        var status = FirstRunSetup.Evaluate(settings);
+
+        Assert.Equal("conversation", status.Conversation.Role);
+        Assert.Equal("play", status.Play.Role);
+    }
 }
 

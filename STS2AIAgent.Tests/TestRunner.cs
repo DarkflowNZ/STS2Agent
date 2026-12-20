@@ -1210,6 +1210,17 @@ internal static class TestRunner
         yield return ("ContextBudget.EvictsCompactionBeforeJournalDigest", () => Task.Run(ContextCompactionTests.ContextBudget_EvictsCompactionBeforeRunJournalDigest));
         yield return ("Diagnostics.RedactJsonEscapedSecrets", () => Task.Run(ReviewFixTests.Redact_MasksJsonEscapedApiKeyAndBearerToken));
         yield return ("TurnPlan.OutOfRangeCidAndIndexRejected", () => Task.Run(TurnPlanVectorTests.TurnPlan_OutOfRangeCidAndIndexRejected));
+        yield return ("LlmClient.MidStreamIoExceptionRedacted", OpenAiCompatibleClientTests.CompleteAsync_MidStreamIoException_WrappedAsRedactedLlmException);
+        yield return ("LlmClient.HtmlOkBodyWrapped", OpenAiCompatibleClientTests.CompleteAsync_HtmlOkBody_WrappedAsLlmException);
+        yield return ("LlmClient.ContentArrayInvalidPartsIgnored", () => Task.Run(OpenAiCompatibleClientTests.ParseCompletion_NonObjectAndNonStringContentParts_IgnoredSafely));
+        yield return ("LlmClient.EmptyReasoningContentFallback", () => Task.Run(OpenAiCompatibleClientTests.ParseCompletion_EmptyReasoningContent_FallsBackToReasoning));
+        yield return ("LlmClient.SseTrailingMessageNoDuplicate", () => Task.Run(OpenAiCompatibleClientTests.Sse_TrailingMessageAfterDelta_DoesNotDuplicateText));
+        yield return ("LlmClient.Utf8BomSseParsed", OpenAiCompatibleClientTests.CompleteAsync_Utf8BomSseLine_ParsedCleanly);
+        yield return ("SettingsStore.CorruptFallbackPreservesBak", () => Task.Run(SettingsStoreTests.Load_CorruptFallback_DoesNotOverwriteBackupWithCorruptContent));
+        yield return ("QuickSetup.NullBaseUrlAndDuplicateId", () => Task.Run(SettingsStoreTests.QuickSetup_NullBaseUrlAndExistingQuickStartId_Succeeds));
+        yield return ("FirstRunSetup.ConversationRole", () => Task.Run(SettingsStoreTests.FirstRunSetup_EvaluateModel_SetsConversationRole));
+        yield return ("AgentLoop.ActJsonParserBalancedBraces", () => Task.Run(GameDataExportSchemaTests.ActJsonParser_ExtractsJsonWhenProseContainsBraces));
+        yield return ("AgentLoop.RestOptionIdHint", () => Task.Run(GameDataExportSchemaTests.ActIndexValidator_OptionIdHintOnChooseRestOption));
         foreach (var test in TextToolCallParserTests.All())
         {
             yield return test;

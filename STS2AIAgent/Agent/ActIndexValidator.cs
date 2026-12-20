@@ -274,9 +274,11 @@ internal static partial class ActIndexValidator
                     var validText = usableSummary.Length > 0
                         ? $"{modeLabel}: [{usableSummary}]"
                         : $"valid option_index values: [{string.Join(", ", validIndices)}]";
-                    var wrongFieldHint = cardCid != null || cardIndex != null
-                        ? $"; {action} uses option_index, not card_cid or card_index."
-                        : ".";
+                    var wrongFieldHint = !string.IsNullOrWhiteSpace(wrongCardId)
+                        ? $"; {action} uses integer option_index, not card_id, option_id, card_cid, or card_index."
+                        : cardCid != null || cardIndex != null
+                            ? $"; {action} uses option_index, not card_cid or card_index."
+                            : ".";
                     return Missing(
                         $"option_index must come from the latest {optionList.Field} ({validText}){wrongFieldHint}",
                         "option_index",
@@ -291,9 +293,11 @@ internal static partial class ActIndexValidator
                     var validText = claimableSummary.Length > 0
                         ? $"claimable: [{claimableSummary}]"
                         : $"valid option_index values: [{string.Join(", ", validIndices)}]";
-                    var wrongFieldHint = cardCid != null || cardIndex != null
-                        ? "; claim_reward uses option_index, not card_cid or card_index."
-                        : ".";
+                    var wrongFieldHint = !string.IsNullOrWhiteSpace(wrongCardId)
+                        ? "; claim_reward uses integer option_index, not card_id, option_id, card_cid, or card_index."
+                        : cardCid != null || cardIndex != null
+                            ? "; claim_reward uses option_index, not card_cid or card_index."
+                            : ".";
                     return Missing(
                         $"option_index must come from the latest {optionList.Field} ({validText}){wrongFieldHint}",
                         "option_index",
@@ -305,9 +309,14 @@ internal static partial class ActIndexValidator
                 {
                     var (enabledIndices, enabledSummary) = ReadEnabledRestOptions(root, OptionPaths[action]);
                     var validIndices = enabledIndices.Count > 0 ? enabledIndices : optionList.Indices;
-                    var message = enabledSummary.Length > 0
+                    var wrongFieldHint = !string.IsNullOrWhiteSpace(wrongCardId)
+                        ? " choose_rest_option uses integer option_index, not card_id, option_id, card_cid, or card_index."
+                        : cardCid != null || cardIndex != null
+                            ? " choose_rest_option uses option_index, not card_cid or card_index."
+                            : string.Empty;
+                    var message = (enabledSummary.Length > 0
                         ? $"option_index must come from the latest rest.options (enabled: [{enabledSummary}])."
-                        : "option_index must come from the latest rest.options.";
+                        : "option_index must come from the latest rest.options.") + wrongFieldHint;
                     return Missing(message, "option_index", optionList.Field, validIndices);
                 }
 

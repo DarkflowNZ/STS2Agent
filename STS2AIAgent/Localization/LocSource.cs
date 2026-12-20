@@ -16,9 +16,11 @@ internal static class LocSource
 {
     private const string LogPrefix = "[STS2AIAgent]";
 
-    private static bool _subscribed;
+    private const int MaxSubscribeRetries = 10;
+
+    private static volatile bool _subscribed;
     private static bool _warned;
-    private static int _retried;
+    private static int _retryCount;
 
     /// <summary>
     /// Reads the game's language now and subscribes for later changes. Safe to call repeatedly and
@@ -49,6 +51,10 @@ internal static class LocSource
 
         Loc.SetLanguage(code);
         Subscribe();
+        if (!_subscribed)
+        {
+            RetrySubscribeAfterStartup();
+        }
     }
 
     /// <summary>
@@ -58,7 +64,7 @@ internal static class LocSource
     /// </summary>
     private static void RetrySubscribeAfterStartup()
     {
-        if (_subscribed || Interlocked.Exchange(ref _retried, 1) != 0)
+        if (_subscribed || Interlocked.Increment(ref _retryCount) > MaxSubscribeRetries)
         {
             return;
         }

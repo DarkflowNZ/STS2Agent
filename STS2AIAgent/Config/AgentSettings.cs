@@ -263,6 +263,8 @@ internal sealed partial class AgentSettings
 
         foreach (var endpoint in Endpoints)
         {
+            endpoint.Name ??= string.Empty;
+            endpoint.BaseUrl ??= string.Empty;
             endpoint.ApiKey ??= string.Empty;
             endpoint.ThinkingProtocol = endpoint.ThinkingProtocol?.Trim().ToLowerInvariant() ?? "auto";
             if (endpoint.ThinkingProtocol is not ("auto" or "deepseek" or "reasoning_effort" or "prompt"))

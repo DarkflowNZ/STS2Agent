@@ -90,6 +90,64 @@ internal static class ActJsonParser
         if (start >= 0 && end > start)
         {
             yield return trimmed[start..(end + 1)];
+            foreach (var span in EnumerateBalancedObjects(trimmed))
+            {
+                yield return span;
+            }
+        }
+    }
+
+    private static IEnumerable<string> EnumerateBalancedObjects(string text)
+    {
+        var depth = 0;
+        var spanStart = -1;
+        var inString = false;
+        var escape = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (inString)
+            {
+                if (escape)
+                {
+                    escape = false;
+                }
+                else if (c == '\\')
+                {
+                    escape = true;
+                }
+                else if (c == '"')
+                {
+                    inString = false;
+                }
+
+                continue;
+            }
+
+            if (c == '"' && depth > 0)
+            {
+                inString = true;
+                continue;
+            }
+
+            if (c == '{')
+            {
+                if (depth == 0)
+                {
+                    spanStart = i;
+                }
+
+                depth++;
+            }
+            else if (c == '}' && depth > 0)
+            {
+                depth--;
+                if (depth == 0 && spanStart >= 0)
+                {
+                    yield return text[spanStart..(i + 1)];
+                    spanStart = -1;
+                }
+            }
         }
     }
 

@@ -128,7 +128,7 @@ internal sealed class SettingsStore
 
             var fallback = AgentSettings.CreateDefault();
             fallback.EnsureValidShape();
-            WriteUnlocked(fallback);
+            WriteUnlocked(fallback, preserveBackup: false);
             LastNotice = new SettingsPersistenceNotice(
                 "fallback",
                 Loc.T("配置读取失败，已备份原文件并改用默认配置。可用备份恢复。"),
@@ -215,7 +215,7 @@ internal sealed class SettingsStore
 
     private string LastGoodBackupPath() => _path + ".bak";
 
-    private void WriteUnlocked(AgentSettings settings)
+    private void WriteUnlocked(AgentSettings settings, bool preserveBackup = true)
     {
         var directory = System.IO.Path.GetDirectoryName(_path);
         if (!string.IsNullOrWhiteSpace(directory))
@@ -230,7 +230,14 @@ internal sealed class SettingsStore
             File.WriteAllText(tempPath, json);
             if (File.Exists(_path))
             {
-                File.Replace(tempPath, _path, LastGoodBackupPath());
+                if (preserveBackup)
+                {
+                    File.Replace(tempPath, _path, LastGoodBackupPath());
+                }
+                else
+                {
+                    File.Move(tempPath, _path, overwrite: true);
+                }
             }
             else
             {

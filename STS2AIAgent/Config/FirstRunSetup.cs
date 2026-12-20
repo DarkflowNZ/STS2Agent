@@ -97,13 +97,12 @@ internal static class FirstRunSetup
                 ModelRoleProbe.Unused(ModelRoleNames.Vision));
         }
 
-        var filled = ModelRoleProbe.Unverified(ModelRoleNames.Play, model);
         return new FirstRunStatus(
             false,
             UnverifiedHint,
             "filled_unverified",
-            filled,
-            filled,
+            ModelRoleProbe.Unverified(ModelRoleNames.Conversation, model),
+            ModelRoleProbe.Unverified(ModelRoleNames.Play, model),
             ModelRoleProbe.Unused(ModelRoleNames.Vision));
     }
 }

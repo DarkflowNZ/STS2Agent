@@ -7,9 +7,10 @@ using STS2AIAgent.Config;
 
 namespace STS2AIAgent.Llm;
 
-internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, IDispatchNotifyingLlmClient
+internal sealed partial class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, IDispatchNotifyingLlmClient
 {
     internal static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromMinutes(10);
+    private const int MaxResponseChars = 4 * 1024 * 1024;
     private static readonly TimeSpan MaxRequestTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -315,7 +316,17 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
         Action? onDispatch = null)
     {
         var url = ResolveCompletionsUrl(_endpoint.BaseUrl);
-        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        HttpRequestMessage request;
+        try
+        {
+            request = new HttpRequestMessage(HttpMethod.Post, url);
+        }
+        catch (UriFormatException ex)
+        {
+            throw new LlmException($"LLM request URL is invalid: {SafeText(ex.Message)}", ex);
+        }
+
+        using var _ = request;
         request.Content = new StringContent(JsonSerializer.Serialize(body, JsonOptions), Encoding.UTF8, "application/json");
         if (!string.IsNullOrWhiteSpace(_endpoint.ApiKey))
         {
@@ -343,7 +354,7 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
         {
             throw new LlmException("LLM request timed out.", ex, 408);
         }
-        catch (Exception ex) when (ex is HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             throw new LlmException($"LLM request failed: {SafeText(ex.Message)}", ex);
         }
@@ -365,6 +376,14 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
                 return stream
                     ? await ReadStreamedCompletionAsync(response, onReasoningDelta, cancellationToken, linked)
                     : ParsePayload(await ReadBodyAsync(response, cancellationToken, linked));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException)
+            {
+                throw new LlmException($"LLM response read failed: {SafeText(ex.Message)}", ex);
+            }
+            catch (JsonException ex)
+            {
+                throw new LlmException($"LLM response was not valid JSON: {SafeText(ex.Message)}", ex);
             }
             catch (LlmException ex)
             {
@@ -438,12 +457,14 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
         var chars = new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];
         var line = new StringBuilder();
 
+        var totalChars = 0;
+
         void Consume(string raw)
         {
             if (isSse == null)
             {
                 // Gateways open a stream with comment/keep-alive lines; blank separators carry nothing.
-                var trimmed = raw.Trim();
+                var trimmed = raw.TrimStart('\uFEFF').Trim();
                 if (trimmed.Length == 0)
                 {
                     return;
@@ -454,7 +475,7 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
 
             if (isSse == true)
             {
-                if (accumulator.AppendLine(raw))
+                if (accumulator.AppendLine(raw.TrimStart('\uFEFF')))
                 {
                     NotifyReasoningDelta(onReasoningDelta, accumulator.ReasoningPreview(ReasoningPreviewChars));
                 }
@@ -463,6 +484,27 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
             }
 
             buffered.Append(raw).Append('\n');
+        }
+
+        void AppendDecoded(int count)
+        {
+            totalChars += count;
+            if (totalChars > MaxResponseChars)
+            {
+                throw new LlmException("LLM response exceeded the maximum allowed size.");
+            }
+
+            for (var index = 0; index < count; index++)
+            {
+                if (chars[index] != '\n')
+                {
+                    line.Append(chars[index]);
+                    continue;
+                }
+
+                Consume(line.ToString());
+                line.Clear();
+            }
         }
 
         using (stream)
@@ -488,18 +530,13 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
                     break;
                 }
 
-                var decoded = decoder.GetChars(bytes, 0, read, chars, 0);
-                for (var index = 0; index < decoded; index++)
-                {
-                    if (chars[index] != '\n')
-                    {
-                        line.Append(chars[index]);
-                        continue;
-                    }
+                AppendDecoded(decoder.GetChars(bytes, 0, read, chars, 0));
+            }
 
-                    Consume(line.ToString());
-                    line.Clear();
-                }
+            var flushed = decoder.GetChars(Array.Empty<byte>(), 0, 0, chars, 0, flush: true);
+            if (flushed > 0)
+            {
+                AppendDecoded(flushed);
             }
 
             if (line.Length > 0)
@@ -539,7 +576,40 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
     {
         try
         {
-            return await response.Content.ReadAsStringAsync(linked);
+            using var stream = await response.Content.ReadAsStreamAsync(linked);
+            var decoder = Encoding.UTF8.GetDecoder();
+            var bytes = new byte[4096];
+            var chars = new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];
+            var builder = new StringBuilder();
+            while (true)
+            {
+                var read = await stream.ReadAsync(bytes.AsMemory(0, bytes.Length), linked);
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                var decoded = decoder.GetChars(bytes, 0, read, chars, 0);
+                if (builder.Length + decoded > MaxResponseChars)
+                {
+                    throw new LlmException("LLM response exceeded the maximum allowed size.");
+                }
+
+                builder.Append(chars, 0, decoded);
+            }
+
+            var flushed = decoder.GetChars(Array.Empty<byte>(), 0, 0, chars, 0, flush: true);
+            if (flushed > 0)
+            {
+                if (builder.Length + flushed > MaxResponseChars)
+                {
+                    throw new LlmException("LLM response exceeded the maximum allowed size.");
+                }
+
+                builder.Append(chars, 0, flushed);
+            }
+
+            return builder.ToString();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -548,6 +618,10 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
         catch (OperationCanceledException ex)
         {
             throw new LlmException("LLM request timed out.", ex, 408);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            throw new LlmException($"LLM response failed: {DiagnosticExport.Redact(ex.Message)}", ex);
         }
     }
 
@@ -561,7 +635,7 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
         // that body to the JSON parser and killed the turn with a raw JsonException.
         foreach (var rawLine in payload.Split('\n'))
         {
-            var line = rawLine.Trim();
+            var line = rawLine.TrimStart('\uFEFF').Trim();
             if (line.Length == 0)
             {
                 continue;
@@ -608,7 +682,17 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
 
     internal static LlmCompletion ParseCompletion(string payload)
     {
-        using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(payload) ? "{}" : payload);
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(string.IsNullOrWhiteSpace(payload) ? "{}" : payload);
+        }
+        catch (JsonException ex)
+        {
+            throw new LlmException($"LLM response was not valid JSON: {DiagnosticExport.Redact(ex.Message)}", ex);
+        }
+
+        using var _ = document;
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
         {
@@ -639,7 +723,10 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
         }
 
         var content = ReadContent(messageElement);
-        var reasoning = ReadOptionalString(messageElement, "reasoning_content") ?? ReadOptionalString(messageElement, "reasoning");
+        var reasoningContent = ReadOptionalString(messageElement, "reasoning_content");
+        var reasoning = string.IsNullOrEmpty(reasoningContent)
+            ? ReadOptionalString(messageElement, "reasoning")
+            : reasoningContent;
         var toolCalls = ReadToolCalls(messageElement);
         var finishReason = choice.TryGetProperty("finish_reason", out var finishElement) && finishElement.ValueKind == JsonValueKind.String
             ? finishElement.GetString()
@@ -734,223 +821,6 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
         }
 
         return content;
-    }
-
-    internal static LlmUsage? ReadUsage(JsonElement root)
-    {
-        if (!root.TryGetProperty("usage", out var usageElement) || usageElement.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        var prompt = ReadUsageCount(usageElement, "prompt_tokens");
-        var completion = ReadUsageCount(usageElement, "completion_tokens");
-        var total = ReadUsageCount(usageElement, "total_tokens");
-
-        // Two spellings of the same fact: OpenAI nests it, DeepSeek reports it flat. An
-        // explicitly reported zero is data, whereas null or an invalid field remains unknown.
-        var cached = usageElement.TryGetProperty("prompt_tokens_details", out var details) && details.ValueKind == JsonValueKind.Object
-            ? ReadUsageCount(details, "cached_tokens")
-            : null;
-        cached ??= ReadUsageCount(usageElement, "prompt_cache_hit_tokens");
-        if (prompt == null && completion == null && total == null && cached == null) return null;
-
-        return new LlmUsage
-        {
-            PromptTokens = prompt ?? 0,
-            CompletionTokens = completion ?? 0,
-            TotalTokens = total ?? (int)Math.Min(int.MaxValue, (long)(prompt ?? 0) + (completion ?? 0)),
-            CachedPromptTokens = Math.Min(cached ?? 0, prompt ?? int.MaxValue),
-            PromptTokensReported = prompt.HasValue,
-            CompletionTokensReported = completion.HasValue,
-            CachedPromptTokensReported = cached.HasValue
-        };
-    }
-
-    private static int? ReadUsageCount(JsonElement element, string propertyName)
-    {
-        if (element.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.Number
-            && prop.TryGetInt32(out var val) && val >= 0)
-        {
-            return val;
-        }
-        return null;
-    }
-
-    // FormatError intentionally shows the provider's message, not its entire JSON error. Preserve
-    // recognized machine-readable codes separately so a generic message cannot trigger a retry.
-    internal static bool HasContextLimitCode(string payload)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object)
-                return false;
-            foreach (var field in new[] { "code", "type" })
-            {
-                if (!error.TryGetProperty(field, out var code) || code.ValueKind != JsonValueKind.String) continue;
-                var value = code.GetString();
-                if (string.Equals(value, "context_length_exceeded", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(value, "context_window_exceeded", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(value, "prompt_too_long", StringComparison.OrdinalIgnoreCase)) return true;
-            }
-        }
-        catch (JsonException) { }
-        return false;
-    }
-
-    private static string FormatError(int statusCode, string payload)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            if (document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("error", out var error))
-            {
-                return $"LLM HTTP {statusCode}: {ReadErrorMessage(error, payload)}";
-            }
-        }
-        catch (JsonException)
-        {
-        }
-
-        var redacted = DiagnosticExport.Redact(payload);
-        var snippet = redacted.Length > 400 ? redacted[..400] + "..." : redacted;
-        return $"LLM HTTP {statusCode}: {snippet}";
-    }
-
-    internal static int? ReadErrorStatusCode(JsonElement error)
-    {
-        if (error.ValueKind != JsonValueKind.Object) return null;
-        foreach (var key in new[] { "status", "status_code", "code" })
-            if (error.TryGetProperty(key, out var el) && el.ValueKind == JsonValueKind.Number
-                && el.TryGetInt32(out var code) && code is >= 400 and <= 599)
-                return code;
-        return null;
-    }
-
-    internal static string ReadErrorMessage(JsonElement error, string fallback)
-    {
-        var redactedFallback = DiagnosticExport.Redact(fallback);
-        var safeFallback = redactedFallback.Length > 400 ? redactedFallback[..400] + "..." : redactedFallback;
-        string raw;
-        if (error.ValueKind == JsonValueKind.String)
-        {
-            raw = error.GetString() ?? safeFallback;
-        }
-        else if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out var message)
-            && message.ValueKind == JsonValueKind.String)
-        {
-            raw = message.GetString() ?? safeFallback;
-        }
-        else
-        {
-            raw = safeFallback;
-        }
-
-        return DiagnosticExport.Redact(raw);
-    }
-
-    private static string? ReadContent(JsonElement message)
-    {
-        if (!message.TryGetProperty("content", out var content))
-        {
-            return null;
-        }
-
-        if (content.ValueKind == JsonValueKind.String)
-        {
-            return content.GetString();
-        }
-
-        if (content.ValueKind == JsonValueKind.Array)
-        {
-            var parts = new List<string>();
-            foreach (var part in content.EnumerateArray())
-            {
-                if (part.ValueKind == JsonValueKind.String)
-                {
-                    parts.Add(part.GetString() ?? string.Empty);
-                }
-                else if (part.TryGetProperty("text", out var text))
-                {
-                    parts.Add(text.GetString() ?? string.Empty);
-                }
-            }
-
-            return string.Join("\n", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
-        }
-
-        return null;
-    }
-
-    internal static string? ReadOptionalString(JsonElement message, string name)
-    {
-        return message.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-    }
-
-    internal static string? ReadLooseString(JsonElement element)
-    {
-        return element.ValueKind switch
-        {
-            JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.GetRawText(),
-            _ => null
-        };
-    }
-
-    private static IReadOnlyList<LlmToolCall> ReadToolCalls(JsonElement message)
-    {
-        if (!message.TryGetProperty("tool_calls", out var toolCalls) || toolCalls.ValueKind != JsonValueKind.Array)
-        {
-            return Array.Empty<LlmToolCall>();
-        }
-
-        var result = new List<LlmToolCall>();
-        var position = 0;
-        foreach (var call in toolCalls.EnumerateArray())
-        {
-            position++;
-            if (call.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            // Compat shims differ: a numeric id, an object-valued arguments, or no id at all. Reading
-            // them with GetString() threw an unclassified InvalidOperationException that killed the
-            // turn, and a missing id silently dropped the model's act call.
-            var id = call.TryGetProperty("id", out var idElement) ? ReadLooseString(idElement) : null;
-            var function = call.TryGetProperty("function", out var functionElement) ? functionElement : default;
-            var name = function.ValueKind == JsonValueKind.Object && function.TryGetProperty("name", out var nameElement)
-                ? ReadLooseString(nameElement)
-                : null;
-            var args = function.ValueKind == JsonValueKind.Object && function.TryGetProperty("arguments", out var argsElement)
-                ? argsElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array
-                    ? argsElement.GetRawText()
-                    : ReadLooseString(argsElement)
-                : "{}";
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                continue;
-            }
-
-            if (string.IsNullOrWhiteSpace(id))
-            {
-                id = $"call_{position}";
-            }
-
-            result.Add(new LlmToolCall
-            {
-                Id = id,
-                Name = name,
-                ArgumentsJson = string.IsNullOrWhiteSpace(args) ? "{}" : args
-            });
-        }
-
-        return result;
     }
 
     private sealed class ChatMessageDto

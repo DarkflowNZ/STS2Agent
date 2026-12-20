@@ -663,6 +663,150 @@ internal static class OpenAiCompatibleClientTests
         Assert.True(partials.Count == 0, "a non-SSE body has no partials to report");
     }
 
+    public static async Task CompleteAsync_MidStreamIoException_WrappedAsRedactedLlmException()
+    {
+        const string secret = "sk-midstream-secret-123";
+        var client = new OpenAiCompatibleClient(
+            new LlmEndpoint { BaseUrl = "https://example.test/v1", ApiKey = secret },
+            new FixedResponseHandler(new ThrowingStreamContent(new IOException($"connection reset for {secret}"))));
+
+        LlmException? caught = null;
+        try
+        {
+            await client.CompleteAsync(new LlmRequest
+            {
+                Model = "deepseek-chat",
+                Messages = new[] { LlmMessage.User("hi") },
+                Stream = true
+            }, CancellationToken.None);
+        }
+        catch (LlmException ex)
+        {
+            caught = ex;
+        }
+
+        Assert.NotNull(caught);
+        Assert.False(caught!.Message.Contains(secret, StringComparison.Ordinal));
+        Assert.Contains("[redacted]", caught.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static async Task CompleteAsync_HtmlOkBody_WrappedAsLlmException()
+    {
+        var handler = new RecordingHandler("<html><body>502 Bad Gateway</body></html>");
+        var client = new OpenAiCompatibleClient(
+            new LlmEndpoint { BaseUrl = "https://example.test/v1" },
+            handler);
+
+        LlmException? caught = null;
+        try
+        {
+            await client.CompleteAsync(new LlmRequest
+            {
+                Model = "gpt-test",
+                Messages = new[] { LlmMessage.User("hi") },
+                Stream = false
+            }, CancellationToken.None);
+        }
+        catch (LlmException ex)
+        {
+            caught = ex;
+        }
+
+        Assert.NotNull(caught);
+        Assert.Contains("JSON", caught!.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static void ParseCompletion_NonObjectAndNonStringContentParts_IgnoredSafely()
+    {
+        var completion = OpenAiCompatibleClient.ParseCompletion("""
+        {"choices":[{"message":{"role":"assistant","content":["first",42,null,{"text":123},{"type":"text","text":"second"}]}}]}
+        """);
+
+        Assert.Equal("first\nsecond", completion.Content);
+    }
+
+    public static void ParseCompletion_EmptyReasoningContent_FallsBackToReasoning()
+    {
+        var completion = OpenAiCompatibleClient.ParseCompletion("""
+        {"choices":[{"message":{"role":"assistant","content":"ok","reasoning_content":"","reasoning":"fallback thought"}}]}
+        """);
+
+        Assert.Equal("fallback thought", completion.Reasoning);
+
+        var sse = OpenAiCompatibleClient.ParseSsePayload(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"\",\"reasoning\":\"delta fallback\"}}]}\n\n"
+            + "data: [DONE]\n\n");
+        Assert.Equal("delta fallback", sse.Reasoning);
+    }
+
+    public static void Sse_TrailingMessageAfterDelta_DoesNotDuplicateText()
+    {
+        var acc = new SseCompletionAccumulator();
+        acc.AppendLine("""data: {"choices":[{"delta":{"content":"hello world","reasoning_content":"think"}}]}""");
+        acc.AppendLine("""data: {"choices":[{"message":{"role":"assistant","content":"hello world","reasoning_content":"think"},"finish_reason":"stop"}]}""");
+        var completion = acc.Build();
+
+        Assert.Equal("hello world", completion.Content);
+        Assert.Equal("think", completion.Reasoning);
+        Assert.Equal("stop", completion.FinishReason);
+    }
+
+    public static async Task CompleteAsync_Utf8BomSseLine_ParsedCleanly()
+    {
+        var bomPayload = "\uFEFFdata: {\"choices\":[{\"delta\":{\"content\":\"bom-ok\"}}]}\n\ndata: [DONE]\n\n";
+        var client = new OpenAiCompatibleClient(
+            new LlmEndpoint { BaseUrl = "https://example.test/v1" },
+            new FixedResponseHandler(new ByteArrayContent(Encoding.UTF8.GetBytes(bomPayload))));
+
+        var completion = await client.CompleteAsync(new LlmRequest
+        {
+            Model = "gpt-test",
+            Messages = new[] { LlmMessage.User("hi") },
+            Stream = true
+        }, CancellationToken.None);
+
+        Assert.Equal("bom-ok", completion.Content);
+    }
+
+    private sealed class ThrowingStreamContent : HttpContent
+    {
+        private readonly Exception _exception;
+
+        public ThrowingStreamContent(Exception exception) => _exception = exception;
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new NotSupportedException();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = -1;
+            return false;
+        }
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new ThrowingStream(_exception));
+    }
+
+    private sealed class ThrowingStream : Stream
+    {
+        private readonly Exception _exception;
+
+        public ThrowingStream(Exception exception) => _exception = exception;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw _exception;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(_exception);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class FixedResponseHandler : HttpMessageHandler
     {
         private readonly HttpContent _content;
