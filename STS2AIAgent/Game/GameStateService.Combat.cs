@@ -688,15 +688,17 @@ internal static partial class GameStateService
         }
 
         var prefs = TryGetCombatHandSelectionPrefs(hand);
+        var minSelect = prefs?.MinSelect ?? 1;
+        var maxSelect = prefs?.MaxSelect ?? 1;
         var requiresConfirmation = prefs?.RequireManualConfirmation ?? false;
-        var canConfirm = requiresConfirmation &&
+        var canConfirm = (requiresConfirmation || minSelect < maxSelect) &&
             TryGetCombatHandConfirmButton(hand, out var confirmButton) &&
             confirmButton!.Visible &&
             confirmButton.IsEnabled;
 
         metadata = new CombatHandSelectionMetadata(
-            prefs?.MinSelect ?? 1,
-            prefs?.MaxSelect ?? 1,
+            minSelect,
+            maxSelect,
             GetCombatHandSelectedCount(hand),
             requiresConfirmation,
             canConfirm);

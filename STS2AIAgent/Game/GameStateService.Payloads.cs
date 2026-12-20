@@ -393,8 +393,8 @@ internal sealed class SelectionPayload
     public int selected_count { get; init; }
 
     public bool requires_confirmation { get; init; }
-
     public bool can_confirm { get; init; }
+    public bool can_skip { get; init; }
 
     public SelectionCardPayload[] cards { get; init; } = Array.Empty<SelectionCardPayload>();
 }
@@ -1095,6 +1095,7 @@ internal sealed class CombatLethalRiskPayload
 internal sealed class RewardPayload
 {
     public bool pending_card_choice { get; init; }
+    public bool card_skipped { get; init; }
 
     public bool can_proceed { get; init; }
 

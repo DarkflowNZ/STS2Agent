@@ -122,6 +122,7 @@ layered / full 的额外工具见上文「Tool Profile」；legacy per-action to
 - `resolve_rewards`
   - 可省略 `option_index`（默认取第一张奖励牌），也可改用向后兼容的 `card_index` 别名
 - `select_deck_card`
+- `skip_card_selection`
 - `confirm_selection`
 - `choose_capstone_option`
 - `choose_bundle`

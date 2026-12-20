@@ -13,7 +13,8 @@ namespace STS2AIAgent.Server;
 /// </summary>
 internal static class McpStateSlimmer
 {
-    internal const DietRules McpDietRules = DietRules.All & ~DietRules.DropCardValueNote;
+    internal const DietRules McpDietRules =
+        DietRules.All & ~(DietRules.DropCardValueNote | DietRules.SoloDropsRedundantParty | DietRules.RunDynamicNoise);
 
     internal static readonly JsonSerializerOptions CompactJson = new()
     {

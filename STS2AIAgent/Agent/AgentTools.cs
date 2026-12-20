@@ -10,9 +10,9 @@ internal static class AgentTools
         properties = new
         {
             action = new { type = "string", description = "Action name from available_actions." },
-            card_index = new { type = "integer", description = "Hand card index for play_card." },
+            card_index = new { type = "integer", description = "Hand card index from combat.hand[].i (not cid) for play_card." },
             target_index = new { type = "integer", description = "Target index when the card or potion requires a target." },
-            option_index = new { type = "integer", description = "Option index for map/reward/shop/event/rest/lobby choices." },
+            option_index = new { type = "integer", description = "Option index (i) for selection/potion/rest/map/reward/shop/event/lobby choices." },
             x = new { type = "integer", description = "Crystal Sphere grid x-coordinate for crystal_clear_cell." },
             y = new { type = "integer", description = "Crystal Sphere grid y-coordinate for crystal_clear_cell." },
             tool = new
@@ -26,7 +26,7 @@ internal static class AgentTools
                 type = "string",
                 description = "One short sentence saying why you chose this action. Shown to the player as the decision's rationale."
             },
-            card_cid = new { type = "integer", description = "Stable combat.hand[].cid; wins over card_index." },
+            card_cid = new { type = "integer", description = "Stable combat.hand[].cid (not hand index i); wins over card_index." },
             mode = new
             {
                 type = "string",
@@ -58,11 +58,11 @@ internal static class AgentTools
         type = "object",
         properties = new
         {
-            action = new { type = "string", description = "Action name from available_actions." },
-            card_cid = new { type = "integer", description = "combat.hand[].cid of the card to play (required for play_card in then)." },
-            target_index = new { type = "integer", description = "Target index when the card or potion requires one." },
-            option_index = new { type = "integer", description = "Option index, e.g. the potion slot for use_potion." },
-            reason = new { type = "string", description = "One short sentence: why this step." }
+            action = new { type = "string" },
+            card_cid = new { type = "integer", description = "hand[].cid for play_card." },
+            target_index = new { type = "integer" },
+            option_index = new { type = "integer" },
+            reason = new { type = "string" }
         },
         required = new[] { "action" }
     };
@@ -73,21 +73,20 @@ internal static class AgentTools
         type = "object",
         properties = new
         {
-            action = new { type = "string", description = "Action name from available_actions." },
-            card_cid = new { type = "integer", description = "combat.hand[].cid of the card for play_card; stable while other cards leave the hand. Wins over card_index." },
-            card_index = new { type = "integer", description = "Hand card index for play_card (use card_cid when you can)." },
-            target_index = new { type = "integer", description = "Target index when the card or potion requires a target." },
-            option_index = new { type = "integer", description = "Option index for map/reward/shop/event/rest/lobby choices." },
-            x = new { type = "integer", description = "Crystal Sphere grid x-coordinate for crystal_clear_cell." },
-            y = new { type = "integer", description = "Crystal Sphere grid y-coordinate for crystal_clear_cell." },
+            action = new { type = "string", description = "From available_actions." },
+            card_cid = new { type = "integer", description = "combat.hand[].cid for play_card only." },
+            target_index = new { type = "integer", description = "Target index when required." },
+            option_index = new { type = "integer", description = "Integer index (i) for selection/potion/rest/map/reward/shop/event/lobby choices." },
+            x = new { type = "integer", description = "Crystal Sphere x." },
+            y = new { type = "integer", description = "Crystal Sphere y." },
             tool = new { type = "string", @enum = new[] { "big", "small" }, description = "Crystal Sphere tool." },
-            reason = new { type = "string", description = "One short sentence saying why you chose this action. Shown to the player as the decision's rationale." },
-            mode = new { type = "string", @enum = new[] { "standard", "blitz", "dread", "custom" }, description = "Run-config mode for open_character_select (game v0.113.0); default standard." },
+            reason = new { type = "string", description = "One short sentence: why." },
+            mode = new { type = "string", @enum = new[] { "standard", "blitz", "dread", "custom" }, description = "Run mode for open_character_select." },
             then = new
             {
                 type = "array",
                 maxItems = TurnPlanPolicy.MaxThenSteps,
-                description = "Combat only: up to 9 known follow-up steps, in order. Name cards by card_cid. Stop before a step depending on an unknown draw or choice.",
+                description = "Combat only: up to 9 follow-ups by card_cid. Stop before an unknown draw or choice.",
                 items = PlanStepParameters
             }
         },
@@ -222,7 +221,7 @@ internal static class AgentTools
         .Append(new LlmTool
         {
             Name = "act",
-            Description = "Execute one legal game action with a short reason the player can read. In combat, `then` may contain up to nine known follow-ups, with hand cards named by `card_cid`. Stop before an unknown draw or choice. Each step is re-checked against fresh state; the plan stops early when something changes and you will be asked again.",
+            Description = "Execute one legal game action with a short reason. In combat, `then` may list up to 9 known follow-ups using `card_cid`; stop before an unknown draw or choice.",
             Parameters = PlanActParameters
         })
         .ToArray();
@@ -255,7 +254,10 @@ internal static class AgentTools
     private static object SingleStepSchema()
     {
         var schema = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(ActParameters))!;
-        schema["properties"]!.AsObject().Remove("then");
+        var properties = schema["properties"]!.AsObject();
+        properties.Remove("then");
+        properties.Remove("card_index");
+        properties["card_cid"]!["description"] = "combat.hand[].cid of the card for play_card.";
         return schema;
     }
 

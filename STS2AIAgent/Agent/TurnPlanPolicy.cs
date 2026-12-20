@@ -29,7 +29,7 @@ internal sealed record PlanStep(string Action, uint? CardCid, int? CardIndex, in
 
 internal sealed record TurnPlan(PlanStep? First, IReadOnlyList<PlanStep> Then, IReadOnlyList<string> Warnings);
 
-internal sealed record StepResolution(string Action, int? CardIndex, int? TargetIndex, int? OptionIndex, string? StopReason)
+internal sealed record StepResolution(string Action, int? CardIndex, int? TargetIndex, int? OptionIndex, string? StopReason, string? Detail = null)
 {
     public bool Ok => StopReason == null;
 }
@@ -155,7 +155,12 @@ internal static class TurnPlanPolicy
             }
             else if (requireCid)
             {
-                return Stop(action, TurnPlanStopReasons.IllegalAction);
+                return Stop(
+                    action,
+                    TurnPlanStopReasons.IllegalAction,
+                    step.CardIndex != null
+                        ? "play_card in then[] requires card_cid (combat.hand[].cid), not card_index."
+                        : "play_card in then[] requires card_cid (combat.hand[].cid).");
             }
             else if (step.CardIndex is { } position)
             {
@@ -334,7 +339,7 @@ internal static class TurnPlanPolicy
             ReadString(element, "reason"));
     }
 
-    private static StepResolution Stop(string action, string reason) => new(action, null, null, null, reason);
+    private static StepResolution Stop(string action, string reason, string? detail = null) => new(action, null, null, null, reason, detail);
 
     private static List<JsonElement> Hand(JsonElement root) =>
         IsObject(root, "combat") && root.GetProperty("combat").TryGetProperty("hand", out var hand) && hand.ValueKind == JsonValueKind.Array

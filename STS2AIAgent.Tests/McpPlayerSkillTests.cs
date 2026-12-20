@@ -75,17 +75,23 @@ internal static class McpPlayerSkillTests
         var contract = PlayPrompt.PlayContract;
         foreach (var text in new[]
                  {
-                     "in-game loop already supplies fresh compact state", "`scene_guidance`",
-                     "`final_state`", "`wait_until_actionable`", "`*_unchanged`",
+                     "`available_actions`", "`wait_until_actionable`",
                      "up to nine", "`card_cid`", "unknown draw or choice", "`outcome_unknown`",
-                     "Never automatically replay", "`plan.stop_reason`", "`plan.steps[].status`", "`final_state` may predate",
+                     "never automatically replay",
                      "decision-critical mechanic", "Live state controls legality"
                  })
         {
             Assert.Contains(text, contract, StringComparison.Ordinal);
         }
         var skill = AgentSourceFixture.Read("skills/sts2-mcp-player/SKILL.md");
-        Assert.Contains("call `decide`", skill, StringComparison.Ordinal);
+        foreach (var text in new[]
+                 {
+                     "call `decide`", "`scene_guidance`", "`final_state`", "`*_unchanged`",
+                     "`plan.stop_reason`", "`plan.steps[].status`", "`final_state` may predate"
+                 })
+        {
+            Assert.Contains(text, skill, StringComparison.Ordinal);
+        }
 
         foreach (var name in new[] { "get_game_data_item", "get_game_data_items", "get_relevant_game_data" })
         {

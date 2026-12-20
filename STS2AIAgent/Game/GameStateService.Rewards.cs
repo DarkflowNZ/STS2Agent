@@ -84,6 +84,7 @@ internal static partial class GameStateService
             return new RewardPayload
             {
                 pending_card_choice = false,
+                card_skipped = GameActionService.IsCardRewardSkipped(GetRewardSetId(currentScreen)),
                 can_proceed = proceedButton?.IsEnabled ?? false,
                 rewards = rewardButtons.Select((button, index) => BuildRewardOptionPayload(button, index)).ToArray(),
                 card_options = Array.Empty<RewardCardOptionPayload>()
@@ -98,6 +99,7 @@ internal static partial class GameStateService
             return new RewardPayload
             {
                 pending_card_choice = true,
+                card_skipped = false,
                 can_proceed = false,
                 rewards = Array.Empty<RewardOptionPayload>(),
                 card_options = cardOptions.Select((holder, index) => BuildRewardCardOptionPayload(holder, index)).ToArray(),
@@ -462,6 +464,17 @@ internal static partial class GameStateService
         return Array.Empty<NCardHolder>();
     }
 
+    public static NChoiceSelectionSkipButton? GetChooseCardSkipButton(IScreenContext? currentScreen)
+    {
+        if (currentScreen is not NChooseACardSelectionScreen chooseCardScreen)
+        {
+            return null;
+        }
+
+        return FindDescendants<NChoiceSelectionSkipButton>(chooseCardScreen)
+            .FirstOrDefault(button => GodotObject.IsInstanceValid(button) && button.IsVisibleInTree() && button.IsEnabled);
+    }
+
     /// <summary>
     /// The cards a <c>select_deck_card</c> index refers to: the whole card list on a card-grid screen,
     /// the visible holders' cards everywhere else.
@@ -681,6 +694,7 @@ internal static partial class GameStateService
             // click must not advertise can_confirm, or the model would look for a confirmation the
             // executor rejects.
             can_confirm = CanConfirmSelection(currentScreen),
+            can_skip = CanSkipCardSelection(currentScreen),
             cards = cards.Select((card, index) => BuildSelectionCardPayload(
                 card,
                 index,

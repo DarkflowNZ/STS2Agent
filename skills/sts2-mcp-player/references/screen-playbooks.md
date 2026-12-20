@@ -51,7 +51,7 @@ This file is about **how to drive a screen**. For **what to choose** where the c
 ## COMBAT
 
 - Stay inside `play_card`, `end_turn`, `use_potion`, and `discard_potion`.
-- If a card or potion opens `CARD_SELECTION`, immediately switch to selection flow.
+- If a card or potion opens `CARD_SELECTION`, immediately switch to selection flow (`select_deck_card` with `option_index` from `selection.cards[].i`, not `card_cid`).
 - Do not call room actions from combat, even if you still remember the prior room.
 - For unsupported ally-target cards, expect the payload to mark them unplayable instead of guessing targets.
 - Do the arithmetic from `combat.threat` (`block_needed`, `lethal`, `kill_options`) and `hand[].vs` (exact damage per enemy).
@@ -61,7 +61,8 @@ This file is about **how to drive a screen**. For **what to choose** where the c
 
 ## CARD_SELECTION
 
-- Always read the compact selection fields `selection.min`, `selection.max`, `selection.selected`, and `selection.confirm`.
+- Always read the compact selection fields `selection.min`, `selection.max`, `selection.selected`, `selection.confirm`, and `selection.can_skip`.
+- Call `select_deck_card` with integer `option_index` from `selection.cards[].i` (never `card_id`, `card_cid`, or `card_index` — even on event/rest upgrade grids, during combat, or after using a potion). When `selection.can_skip = true` and none of the offered cards help, you may call `skip_card_selection`.
 - The mod confirms a selection when the raw metadata has `CanConfirm` true and either `RequiresConfirmation` is true or `MinSelect < MaxSelect`; that is the rule behind compact `selection.confirm`, so a `min < max` multi-select can confirm even when `RequiresConfirmation` is false.
 - Single-select flows usually end with `select_deck_card`.
 - Multi-select flows may stay `pending` until `confirm_selection` becomes available.
@@ -69,26 +70,27 @@ This file is about **how to drive a screen**. For **what to choose** where the c
 
 ## REWARD
 
-- A card reward is a deck-building decision: `resolve_rewards` / `collect_rewards_and_proceed` called without `option_index` now STOP at the card selection and return `pending` with `reward.pending_card_choice = true` instead of taking the first card. Decide the card on its merits, then call `choose_reward_card` (or `skip_reward_cards`), or re-call `resolve_rewards` with an explicit `option_index` (0/1/2 = that card, -1 = skip).
-- Use `collect_rewards_and_proceed` for hands-off cleanup only when no card choice is pending (`reward.pending_card_choice = false`). An empty rewards overlay with `can_proceed=false` is still that action; it should close the overlay instead of staying pending.
-- If `reward.pending_card_choice = true`, use `choose_reward_card` or `skip_reward_cards`.
-- If `skip_reward_cards` closes only the overlay, use the returned state to see whether the parent reward remains claimable.
+- If `reward.pending_card_choice = true`, the card choices are open in `reward.cards`: pick one with `choose_reward_card` (passing `option_index`) or skip with `skip_reward_cards`.
+- If `reward.pending_card_choice = false` and `reward.rewards` contains an unskipped `Card:` row (`claimable: true` and `reward.card_skipped = false`), the cards are not displayed yet: call `claim_reward` with that row's `i` to open the card selection screen (opening it does not add a card; you can still skip afterward).
+- A card reward is a deck-building decision: `resolve_rewards` / `collect_rewards_and_proceed` called without `option_index` stop at the card selection and return `pending` with `reward.pending_card_choice = true` instead of taking the first card.
+- Use `collect_rewards_and_proceed` to finish the reward screen when no unskipped card/choice row remains (including after `skip_reward_cards` sets `reward.card_skipped = true`, or on an empty rewards overlay with `can_proceed=false`).
 - Do not use `proceed` on reward flows.
 - A potion reward with every potion slot full is `claimable: false`, and `claim_reward` answers 409 `invalid_action` with `details.reason = "potion_slots_full"`. To take it, `discard_potion` a slot first (offered on the main reward screen, not inside the card-choice sub-screen), then `claim_reward` again. Bulk cleanup never discards a potion for you.
 - `claim_reward` indexes refer to the reward payload's original entries, not a filtered list of claimable rewards.
 
 ## SHOP
 
-- Enter the inventory with `open_shop_inventory`.
-- While `shop.open = true`, use `buy_card`, `buy_relic`, `buy_potion`, and `remove_card_at_shop`. Buy only a row whose compact `affordable` is true; `stocked` alone still answers 409 when the gold is short. Raw `/state` spells those `enough_gold` and `is_stocked`.
-- In Blitz mode (`shop.blitz = true`), use `buy_blitz_entry` on `shop.blitz_entries[]` while `shop.choices_remaining > 0`.
-- Leave inner inventory with `close_shop_inventory`.
-- Leave the shop room with `proceed`.
+- Check `shop.open` first (both the outer shop room and the open inventory use screen `SHOP`):
+  - If `shop.open = false` (inventory is closed): call `open_shop_inventory` before buying or removing, or `proceed` to leave the shop room. Items are previewed in `shop.*`, but buy/remove actions are unavailable until `shop.open = true`.
+  - If `shop.open = true` (inventory is already open — do not call `open_shop_inventory`): use `buy_card`, `buy_relic`, `buy_potion` with integer `option_index` from `shop.cards[].i` / `shop.relics[].i` / `shop.potions[].i` (never `card_cid` or `card_index`), or `remove_card_at_shop`. Buy only a row whose compact `affordable` is true; `stocked` alone still answers 409 when the gold is short. Raw `/state` spells those `enough_gold` and `is_stocked`.
+- In Blitz mode (`shop.blitz = true`), while `shop.open = true` and `shop.choices_remaining > 0`, use `buy_blitz_entry` with `option_index` from `shop.blitz_entries[].i`.
+- When done while `shop.open = true`, leave the inventory with `close_shop_inventory`, then leave the shop room with `proceed` once `shop.open = false`.
 - If potion slots are full, do not expect `buy_potion` to remain available.
 
 ## REST
 
-- Use `choose_rest_option` on entries whose compact `enabled` is true only. Raw `/state` spells that flag `is_enabled`.
+- Call `choose_rest_option` with integer `option_index` from `rest.options[].i` on entries whose compact `enabled` is `true` only (never pass the option name or `option_id` as `action` or `option_index`). Raw `/state` spells that flag `is_enabled`.
+- If the chosen option has `requires_target: true` (e.g. `MEND` in co-op), also pass `target_index` from its `valid_target_indices`.
 - If smithing or a relic option opens `CARD_SELECTION`, finish selection first, then `proceed`.
 
 ## CHEST
@@ -105,7 +107,7 @@ This file is about **how to drive a screen**. For **what to choose** where the c
 - Skip options marked compact `kill=true` (raw state spells it `will_kill_player`) unless the run is intentionally ending.
 - `THE_ARCHITECT` EVENT `PROCEED` is lethal even with godmode. The `fight THE_ARCHITECT_EVENT_ENCOUNTER` debug shortcut is **external MCP only** (it needs `STS2_ENABLE_DEBUG_ACTIONS=1` plus the console/command path, which the in-game play loop does not have). In-game there is no shortcut into that encounter: resolve the event through its own unlocked, non-lethal options and never send the lethal `PROCEED` entry.
 - `available_actions` can still contain `choose_event_option` when the first option is locked; that is not permission to pick index 0.
-- Expect event flows like `EVENT -> COMBAT -> EVENT` or `EVENT -> COMBAT -> MAP`.
+- Expect event flows like `EVENT -> COMBAT -> EVENT`, `EVENT -> COMBAT -> MAP`, or `EVENT -> CARD_SELECTION` (e.g. upgrade/transform/remove: use `select_deck_card` with integer `option_index` from `selection.cards[].i`, never `card_id` or `card_cid`).
 - Use the returned fresh state after every branch because events mutate in place.
 
 ## CRYSTAL_SPHERE
@@ -134,8 +136,8 @@ This file is about **how to drive a screen**. For **what to choose** where the c
 ## FAKE_MERCHANT
 
 - The Fake Merchant event opens as screen `FAKE_MERCHANT`; it is not the normal `SHOP` room.
-- `open_shop_inventory` opens its inventory, then the usual `buy_card` / `buy_relic` / `buy_potion` / `remove_card_at_shop` actions apply against compact `shop.open = true`.
-- `close_shop_inventory` leaves the inventory and `proceed` leaves the event screen.
+- If `shop.open = false`, call `open_shop_inventory` first (or `proceed` to leave). If `shop.open = true`, the inventory is already open (do not call `open_shop_inventory`): use `buy_card` / `buy_relic` / `buy_potion` with integer `option_index` (never `card_cid` or `card_index`) or `remove_card_at_shop`.
+- Leave the inventory with `close_shop_inventory`, then leave the event screen with `proceed`.
 
 ## PATCH_NOTES
 

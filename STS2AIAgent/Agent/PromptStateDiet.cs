@@ -24,7 +24,11 @@ internal enum DietRules
     DropCardValueNote = 16,
     HandCardNulls = 32,
     NullTopLevelSections = 64,
-    All = 127,
+    HandCidOnly = 128,
+    SoloDropsRedundantParty = 256,
+    CombatDynamicNoise = 512,
+    RunDynamicNoise = 1024,
+    All = 2047,
 }
 
 /// <summary>
@@ -181,6 +185,10 @@ internal static class PromptStateDiet
         if (Has(rules, DietRules.DropCardValueNote)) ApplyDropCardValueNote(state);
         if (Has(rules, DietRules.HandCardNulls)) ApplyHandCardNulls(state);
         if (Has(rules, DietRules.NullTopLevelSections)) ApplyNullTopLevelSections(state);
+        if (Has(rules, DietRules.HandCidOnly)) ApplyHandCidOnly(state);
+        if (Has(rules, DietRules.SoloDropsRedundantParty)) ApplySoloDropsRedundantParty(state);
+        if (Has(rules, DietRules.CombatDynamicNoise)) ApplyCombatDynamicNoise(state);
+        if (Has(rules, DietRules.RunDynamicNoise)) ApplyRunDynamicNoise(state);
 
         return state.ToJsonString(Compact);
     }
@@ -317,6 +325,177 @@ internal static class PromptStateDiet
             if (state[key] is null) state.Remove(key);
         }
     }
+
+    /// <summary>
+    /// Drops hand position <c>i</c> (and <c>combat.threat</c>'s parallel <c>cards</c> index arrays)
+    /// when every card in <c>combat.hand</c> carries a numeric <c>cid</c>, so the model sees one
+    /// card identifier everywhere. Falls back to keeping <c>i</c> if any card lacks a <c>cid</c>.
+    /// </summary>
+    private static void ApplyHandCidOnly(JsonObject state)
+    {
+        if (state["combat"] is not JsonObject combat || combat["hand"] is not JsonArray hand || hand.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var node in hand)
+        {
+            if (node is not JsonObject card || !HasNumericCid(card))
+            {
+                return;
+            }
+        }
+
+        foreach (var node in hand)
+        {
+            if (node is JsonObject card) card.Remove("i");
+        }
+
+        if (combat["threat"] is not JsonObject threat) return;
+        if (threat["max_block"] is JsonObject maxBlock && maxBlock.ContainsKey("cids"))
+        {
+            maxBlock.Remove("cards");
+        }
+
+        if (threat["kill_options"] is JsonArray killOptions)
+        {
+            foreach (var node in killOptions)
+            {
+                if (node is JsonObject option && option.ContainsKey("cids")) option.Remove("cards");
+            }
+        }
+    }
+
+    private static bool HasNumericCid(JsonObject card) =>
+        card["cid"] is JsonValue value
+        && value.GetValueKind() == JsonValueKind.Number
+        && value.TryGetValue<uint>(out _);
+
+    /// <summary>
+    /// In a solo run, <c>multiplayer</c>, <c>combat.players</c>, and <c>run.players</c> duplicate
+    /// the single local player already carried by <c>combat.player</c> and <c>run</c>. In co-op
+    /// runs (<c>is_multiplayer=true</c> with >1 player) every one of those blocks is kept intact.
+    /// </summary>
+    private static void ApplySoloDropsRedundantParty(JsonObject state)
+    {
+        if (!IsSinglePlayerRun(state)) return;
+        state.Remove("multiplayer");
+        if (state["combat"] is JsonObject combat) combat.Remove("players");
+        if (state["run"] is JsonObject run) run.Remove("players");
+    }
+
+    /// <summary>
+    /// Drops empty/zero character-specific fields on <c>combat.player</c> (arrows, melody, orbs,
+    /// stars, focus, pets, empty powers), empty <c>lethal_risks</c>/<c>exhaust</c>, enemy
+    /// <c>base_max_hp</c>, dead-enemy intents, and null/zero intent fields.
+    /// </summary>
+    private static void ApplyCombatDynamicNoise(JsonObject state)
+    {
+        if (state["combat"] is not JsonObject combat) return;
+
+        if (combat["lethal_risks"] is JsonArray risks && risks.Count == 0) combat.Remove("lethal_risks");
+        if (combat["exhaust"] is JsonArray exhaust && exhaust.Count == 0) combat.Remove("exhaust");
+
+        if (combat["player"] is JsonObject player)
+        {
+            var noArrows = player["arrows"] is not JsonArray arrows || arrows.Count == 0;
+            if (noArrows)
+            {
+                player.Remove("arrows");
+                if (IntValue(player["available_arrows"]) == 0) player.Remove("available_arrows");
+            }
+
+            if (player["melody"] is null) player.Remove("melody");
+            if (player["orbs"] is JsonArray orbs && orbs.Count == 0) player.Remove("orbs");
+            if (player["pets"] is JsonArray pets && pets.Count == 0) player.Remove("pets");
+            if (player["powers"] is JsonArray powers && powers.Count == 0) player.Remove("powers");
+            if (Flag(player["pet_missing"]) == false) player.Remove("pet_missing");
+            if (IntValue(player["stars"]) == 0) player.Remove("stars");
+            if (IntValue(player["focus"]) == 0) player.Remove("focus");
+        }
+
+        if (combat["enemies"] is JsonArray enemies)
+        {
+            foreach (var node in enemies)
+            {
+                if (node is not JsonObject enemy) continue;
+                enemy.Remove("base_max_hp");
+                if (enemy["powers"] is JsonArray powers && powers.Count == 0) enemy.Remove("powers");
+
+                if (Flag(enemy["alive"]) == false)
+                {
+                    enemy.Remove("intents");
+                    enemy.Remove("intent");
+                    enemy.Remove("move_id");
+                    enemy.Remove("powers");
+                    enemy.Remove("block");
+                    continue;
+                }
+
+                if (enemy["intents"] is JsonArray intents)
+                {
+                    foreach (var intentNode in intents)
+                    {
+                        if (intentNode is not JsonObject intent) continue;
+                        if (intent["damage"] is null) intent.Remove("damage");
+                        if (intent["hits"] is null) intent.Remove("hits");
+                        if (intent["total_damage"] is null) intent.Remove("total_damage");
+                        if (CarriesNothing(intent["label"])) intent.Remove("label");
+                        if (intent["status_card_count"] is null || IntValue(intent["status_card_count"]) == 0)
+                        {
+                            intent.Remove("status_card_count");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Drops schema metadata (<c>version</c>, off-menu <c>native_profile_id</c>), default/null run
+    /// flags, all-<c>-1</c> <c>relic_stacks</c>, and null/false fields on empty potion slots.
+    /// </summary>
+    private static void ApplyRunDynamicNoise(JsonObject state)
+    {
+        state.Remove("version");
+        if (!string.Equals(Text(state["screen"]), "MAIN_MENU", StringComparison.OrdinalIgnoreCase))
+        {
+            state.Remove("native_profile_id");
+        }
+
+        if (state["run"] is not JsonObject run) return;
+
+        if (run["deck_stats"] is null) run.Remove("deck_stats");
+        if (CarriesNothing(run["dominion_id"])) run.Remove("dominion_id");
+        if (Flag(run["custom"]) == false) run.Remove("custom");
+        if (Flag(run["rotating_character"]) == false) run.Remove("rotating_character");
+
+        if (run["relic_stacks"] is JsonArray stacks && stacks.Count > 0 && stacks.All(n => IntValue(n) == -1))
+        {
+            run.Remove("relic_stacks");
+        }
+
+        if (run["potions"] is JsonArray potions)
+        {
+            foreach (var node in potions)
+            {
+                if (node is not JsonObject potion) continue;
+                if (!CarriesNothing(potion["potion_id"])) continue;
+
+                foreach (var key in potion.Select(pair => pair.Key).ToList())
+                {
+                    if (key is not ("i" or "line")) potion.Remove(key);
+                }
+            }
+        }
+    }
+
+    private static int? IntValue(JsonNode? node) =>
+        node is JsonValue value
+        && value.GetValueKind() == JsonValueKind.Number
+        && value.TryGetValue<int>(out var number)
+            ? number
+            : null;
 
     /// <summary>JSON null, an empty array, or an empty string -- and nothing else.</summary>
     private static bool CarriesNothing(JsonNode? node)

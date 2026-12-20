@@ -66,6 +66,7 @@ internal static partial class Loc
         map["开宝箱"] = "Open the chest";
         map["选择宝箱遗物"] = "Pick a chest relic";
         map["选择牌"] = "Select a card";
+        map["跳过选牌"] = "Skip card selection";
         map["确认选择"] = "Confirm the selection";
         map["关闭看牌"] = "Close the card view";
         map["确认弹窗"] = "Confirm the dialog";

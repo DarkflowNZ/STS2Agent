@@ -232,6 +232,12 @@ internal static class PlayStateSplitTests
         Assert.Equal(turn1.StaticRunJson, turn2.StaticRunJson, "Static prefix must stay byte-for-byte identical when HP, potions, relic_stacks, and Boss keywords change.");
         Assert.Equal(turn1.StaticRunJson, turn3.StaticRunJson);
 
+        // Moving to MAP or REWARD without changing deck/relics must also keep StaticRunJson byte-identical.
+        var mapFrame = BuildBossCombatFrame(turn: 3, hp: "33/80", penNibStack: 1, includePotion: false)
+            .Replace("\"screen\":\"COMBAT\"", "\"screen\":\"MAP\"");
+        var onMap = cache.Split(PromptStateDiet.Apply(mapFrame), "MAP");
+        Assert.Equal(turn1.StaticRunJson, onMap.StaticRunJson, "Static prefix must survive screen transitions when deck/relics did not change.");
+
         using var turn2Dynamic = JsonDocument.Parse(turn2.DynamicStateJson);
         var deltaGlossary = turn2Dynamic.RootElement.GetProperty("glossary");
         Assert.Equal(1, deltaGlossary.EnumerateObject().Count(), "Only newly introduced combat-transient glossary keys stay in dynamic state.");
@@ -303,21 +309,23 @@ internal static class PlayStateSplitTests
         var m1 = requests[0].Messages;
         var m2 = requests[1].Messages;
         var staticIdx1 = m1.ToList().FindIndex(m => (m.Content ?? string.Empty).StartsWith("Current run static context:\n", StringComparison.Ordinal));
+        var playbookIdx1 = m1.ToList().FindIndex(m => (m.Content ?? string.Empty).StartsWith("Playbook for the screen", StringComparison.Ordinal));
         var compactionIdx1 = m1.ToList().FindIndex(m => (m.Content ?? string.Empty).Contains("Recent decision memory", StringComparison.Ordinal));
         var stateIdx1 = m1.ToList().FindIndex(m => (m.Content ?? string.Empty).StartsWith("Latest compact game state:\n", StringComparison.Ordinal));
 
         Assert.True(staticIdx1 > 0, "Static run context message must be present.");
         Assert.Equal("system", m1[staticIdx1].Role);
-        Assert.True(compactionIdx1 > staticIdx1, "Static run context must precede volatile ContextCompaction so prefix cache covers deck/relics/glossary.");
+        Assert.True(playbookIdx1 > staticIdx1, "Static run context must precede per-screen playbook so prefix cache survives screen transitions.");
+        Assert.True(compactionIdx1 > playbookIdx1, "Per-screen guidance must precede volatile ContextCompaction so Boss combat prefix cache covers both.");
         Assert.True(stateIdx1 > compactionIdx1, "Dynamic compact state must follow ContextCompaction.");
 
-        for (var i = 0; i <= staticIdx1; i++)
+        for (var i = 0; i < compactionIdx1; i++)
         {
             Assert.Equal(m1[i].Role, m2[i].Role);
             Assert.Equal(m1[i].Content, m2[i].Content, $"Prefix message {i} must stay byte-identical across Boss turns.");
         }
 
-        var prefixChars = m2.Take(staticIdx1 + 1).Sum(m => (m.Content ?? string.Empty).Length);
+        var prefixChars = m2.Take(compactionIdx1).Sum(m => (m.Content ?? string.Empty).Length);
         var totalChars = m2.Sum(m => (m.Content ?? string.Empty).Length);
         Assert.True((double)prefixChars / totalChars >= 0.72,
             $"Byte-stable prefix should cover >=72% of Boss prompt chars (prefix={prefixChars}, total={totalChars}).");

@@ -98,6 +98,7 @@ internal sealed partial class AgentLoop
         "reward_claim_safe" => decision.Detail == "potion"
             ? Loc.T("先领取空槽可装下的药水；其余奖励留给模型。")
             : Loc.T("先领取金币或遗物；选卡留给模型。"),
+        "reward_open_card" => Loc.T("展开选卡奖励以查看候选卡牌。"),
         "event_single_option" => Loc.T("事件只剩一个可选项。"),
         "capstone_single_option" => Loc.T("只有一个可选项。"),
         "rest_single_option" => Loc.T("休息点只有一个可用选项。"),

@@ -25,124 +25,32 @@ The in-game overlay agent loads the shared play contract below plus the screen-p
 
 <!-- BEGIN SHARED PLAY CONTRACT -->
 
-## Quick Start
+## Core Play Rules
 
-1. **Use the state you have.** The in-game loop already supplies fresh compact state and the current
-   screen's playbook and strategy. Use only advertised tools: external reads and connection checks
-   are absent in-game. If an essential fact is unavailable, wait or stop instead of guessing.
-2. **External MCP:** decision snapshots include `state`, action descriptors and `scene_guidance`
-   from one frame on current mods (the sidecar falls back to separate reads on older mods). A screen
-   change alone needs no state read; get guidance only if needed.
-3. **Act and continue:** choose from the latest `available_actions` and give a one-sentence `reason`.
-   External clients use `act`'s `state`, or a current `final_state` after a `then` plan, for the next
-   decision. Check `plan.stop_reason` and every `plan.steps[].status` first; if any indicates an
-   unknown outcome, get fresh state before deciding. For transitions or `pending` needing settlement, use `wait_until_actionable` and its
-   returned `state`; check `actionable`. A new choice never justifies blindly repeating the prior act.
-4. **Plan only known steps:** when `act` offers `then`, combat may include up to nine follow-ups;
-   name cards by `card_cid` when available. Stop the plan before an unknown draw or choice. Each
-   follow-up checks fresh state; divergence, pending, refusal or unknown outcome stops the plan.
-5. **Keep indexes aligned:** route by `state.session` (`mode` and `phase`); control only the local
-   player. Take hand, target, node, reward and selection indexes from the latest payload.
-6. **Recover context only when needed:** session deduplication marks unchanged deck, relic
-   descriptions, ascension effects, glossary and decision guidance with `*_unchanged` /
-   `glossary_delta`; changes are sent again. Restore lost context before relying on those blocks.
+1. **Act from the latest state.** Choose only from `available_actions` with a concise one-sentence `reason`. Never invent indexes or actions; take card, target, node, reward and selection indexes from the latest payload.
+2. **Route by `state.session`.** `mode` is `singleplayer` or `multiplayer`; `phase` is `menu`, `character_select`, `multiplayer_lobby` or `run`. Control only the local player and never assume teammate control.
+3. **Resolve overlays first.** `MODAL`, `CARD_SELECTION`, reward-card overlays, inspect overlays, and timeline/unlock overlays take priority over room flow; `modal.underlying_screen` names the room underneath.
+4. **Plan only known combat steps.** When `act` offers `then`, combat may include up to nine follow-ups; name hand cards by `card_cid`. Stop before an unknown draw or choice. Each follow-up checks fresh state and stops on divergence, pending, refusal, or unknown outcome.
+5. **Wait when settling or blocked.** Treat `UNKNOWN` as transient once; if it persists, stop guessing. When `combat.action_readiness.can_use_combat_actions` is `false`, read `reason`: `modal_open` means clear the modal first; `hand_in_card_play`, `action_queue_unsettled`, `game_action_running`, `not_player_action_phase`, `snapshot_stabilizing`, or `combat_paused` mean wait with `wait_until_actionable`. Treat `pending` as an instruction to wait or resolve the newly exposed choice—never blindly resend the prior action.
+6. **Never treat `proceed` as a universal fallback.** On `MULTIPLAYER_LOBBY`, use `available_actions` (`host_multiplayer_lobby`, `join_multiplayer_lobby`, `select_character`, `ready_multiplayer_lobby`, `unready`, `disconnect_multiplayer_lobby`); re-picking a character requires unreadying first.
 
-Do not trust memory over the current payload. The game mutates screens in place, overlays replace rooms, and some actions complete only after a follow-up state transition.
+## Game Data & Failure Rules
 
-## Game Data Priority Rules
+- **Use known facts first.** Read payload descriptions, `glossary`, and metadata already known this run. Query `get_game_data_item`, `get_game_data_items`, or `get_relevant_game_data` (omit `item_ids` to derive current-screen ids) only for a missing decision-critical mechanic.
+- **Live state overrides metadata.** Live state controls legality, targeting, and current damage; metadata explains static mechanics only.
+- **Handle errors by `error.code`.** `invalid_request`, `invalid_action`, and `invalid_target` require corrected arguments from fresh state, never the same call again. `outcome_unknown` means the action may have executed—never automatically replay it; decide from fresh state. Retry only when `error.retryable` is `true` after checking fresh state.
 
-- First use the current payload's descriptions, `glossary`, and metadata already known this run. Do
-  not guess a decision-critical mechanic from memory: query game data only to fill a real gap.
-- Use `get_game_data_item` for one entity or `get_game_data_items` for a comparison. Use
-  `get_relevant_game_data` when broader scene context is needed; without `item_ids` it derives ids
-  for the current screen. Compact state supplies ids for hands, enemies, deck, relics, selections,
-  rewards, shop stock, bundles and chests.
-- Live state controls legality, targeting and current damage; metadata explains static mechanics,
-  not live numbers. If they disagree, trust the live state for the current action and refresh only
-  if the state is stale or the discrepancy prevents a safe decision.
-
-## Non-Negotiable State Rules
-
-- Treat `UNKNOWN` as transient only once. Obtain one fresh state (the in-game loop supplies one on
-  the next decision); if it persists, stop guessing and inspect the payload.
-- Treat `state.session` as the source of truth: `mode` is singleplayer or multiplayer, and `phase`
-  is menu, character_select, multiplayer_lobby or run. Never infer mode from a screen or tool name.
-- Resolve overlays before room flow. `MODAL`, `CARD_SELECTION`, reward-card overlays, and timeline overlays take priority over map or combat planning; `modal.underlying_screen` names the room underneath.
-- Treat `pending` responses as an instruction to stay inside the returned screen flow; wait or
-  resolve the newly exposed choice, never blindly resend the previous action.
-- In combat, `combat.action_readiness` shares its gate with `available_actions`:
-  `can_use_combat_actions = true` carries `play_card` / `end_turn`. Otherwise `reason` names the
-  blocker. `modal_open` means clear the modal first;
-  `hand_in_card_play`, `action_queue_unsettled`, `game_action_running`, `not_player_action_phase`
-  and `snapshot_stabilizing` all mean wait with `wait_until_actionable`; `combat_paused` means a
-  person paused the run, so wait. A missing `play_card` on `COMBAT` is not a lost turn: don't spam
-  same-frame reads or switch to an unrelated action.
-- Treat `proceed` as a room action, not a universal fallback.
-
-## Action Failure Rules
-
-- Read a failed action or game-data call's `error.code`: `invalid_request`, `invalid_action` and
-  `invalid_target` require a corrected action or indexes from fresh state, not the same call again.
-- `outcome_unknown` means an action may have executed. Never automatically replay it; inspect any
-  `reconciliation.state` (which does not prove the action's effect), then decide from fresh state.
-- Check `plan.stop_reason` and every `plan.steps[].status` even if the first action completed: a
-  sidecar can report `rejected` while a step has `outcome_unknown`. If either indicates an unknown
-  outcome, `final_state` may predate that step; obtain fresh state before choosing again and never replay it.
-- Retry only when `error.retryable` is `true` (for example `state_unavailable` while a transition is still settling), after checking fresh state. When it is false, change your approach rather than retrying the same call.
-- `error.status_code` mirrors the API status when present; `internal_error` is unexpected, not a legal move to retry.
-- The three game-data tools answer with the same envelope: `collection_not_found` (a bad name, so fix the call),
-  `game_data_unavailable` (the mod could not be reached, so `retryable` tells you whether to wait), and
-  `invalid_game_data` (the payload shape was wrong; do not retry).
-
-## Screen Routing
-
-- `MAIN_MENU`: prefer `continue_run`; if unavailable, finish timeline gates (slot obtained epochs, confirm unlock overlays) or start a run from `open_character_select`. Character unlocks happen on the timeline, not on `GAME_OVER`. Do not call `switch_profile` unless asked; `option_index` is the native profile id 1..3.
-- `CHARACTER_SELECT`: choose an unlocked character, wait for `character_select.embark = true`, then `embark`.
-- `MULTIPLAYER_LOBBY`: stay on the same compact tool surface; use `available_actions` for `host_multiplayer_lobby`, `join_multiplayer_lobby`, `select_character`, `ready_multiplayer_lobby`, or `disconnect_multiplayer_lobby`. Once the local player is ready, `select_character` disappears and `unready` takes its place -- re-picking a character means unreadying first.
-- `MAP`: use `choose_map_node` with `map.options[].i`. In multiplayer, if `map.local_vote` is set, `wait_until_actionable` instead of voting again; if `map.votes` exist and you have not voted, follow that option.
-- `COMBAT`: stay inside combat actions unless a selection overlay interrupts. Budget block and pick targets from `combat.enemies[].intents[]` (`damage` / `hits` / `total_damage`) and both sides' `powers` lines, not from `lethal_risks` alone.
-- `REWARD`: prefer `collect_rewards_and_proceed` unless making deliberate reward choices.
-- `CARD_SELECTION`: finish the selection with `select_deck_card` and, when exposed, `confirm_selection`.
-- `SHOP`: `open_shop_inventory` first, then buy/remove actions, then `close_shop_inventory`, then `proceed`.
-- `REST`: use `choose_rest_option`; if selection opens, resolve it before `proceed`.
-- `CHEST`: `open_chest -> choose_treasure_relic -> proceed`.
-- `BUNDLE_SELECTION`: `choose_bundle` then `confirm_bundle` when exposed.
-- `CAPSTONE_SELECTION`: `choose_capstone_option` from `capstone.options[].i`.
-- `EVENT`: use `choose_event_option` even after combat returns to a finished event.
-- `CRYSTAL_SPHERE`: `crystal_clear_cell` until divinations are spent, then `proceed`.
-- `GAME_OVER`: `continue_game_over` first. Wait while `game_over.phase=summary_animating`. Use `return_to_main_menu` only when it is exposed.
-- `UNLOCK`: use `confirm_unlock` until the screen closes, deciding each time from fresh state; never blindly replay a pending or unknown result, or bypass it with a menu-return action. The compact top level mirrors the raw block under `unlock` (`unlock_type`, `items`).
-- `FAKE_MERCHANT`: the Fake Merchant event screen. `open_shop_inventory` opens its inventory and `proceed` leaves the screen.
-- `PATCH_NOTES`: patch notes shown from the main menu. `close_main_menu_submenu` closes it.
-- `CARD_LIBRARY`: the deck / compendium card viewer. `close_main_menu_submenu` returns to the previous screen, both from the main menu and from inside a run.
-- `CARD_PILE`: a combat card pile (draw / discard / exhaust). `close_cards_view` returns to combat.
-- `CARD_INSPECT` / `RELIC_INSPECT`: inspect overlays. The same `close_cards_view` action that closes the card list also closes these.
-- `FEEDBACK`: the feedback form. No mod action closes it yet, so only open it when the task asks and let the player finish it.
-- `PAUSE_MENU`, `SETTINGS`, `COMPENDIUM`, `RELIC_COLLECTION`, `POTION_LAB`, `BESTIARY`, `STATS`, `RUN_HISTORY` (and `CARD_LIBRARY` when it is opened from inside a run): the pages shown over a frozen run when a person presses pause. Room actions are suppressed and `capstone` is null on all of them; `close_main_menu_submenu` is the only action advertised, and it steps back one page (`CARD_LIBRARY` -> `COMPENDIUM` -> `PAUSE_MENU`). The pause menu itself offers nothing - a person resumes that one, so wait instead of trying to act.
-
-
-For detailed per-screen sequences and pitfalls, read the section for the current screen in [references/screen-playbooks.md](references/screen-playbooks.md). The in-game loop is handed that one section with the state; an external client reads the file whole.
-
-## Common Pitfalls
-
-- `skip_reward_cards` closes the overlay but may leave the underlying reward item claimable.
-- Multi-select overlays may require `confirm_selection`; do not assume one click is enough.
-- Potion targeting depends on `target_type`; some potions need no `target_index`.
-- Multiplayer targeting still controls only the local player. In the compact view the `target` hint (`enemy` / `player`) plus the `targets` index list tell you what `target_index` may address; the full state names the same fields `target_index_space` and `valid_target_indices`. Never assume teammate control.
-- `shop.open = true` means inner inventory, not room completion (raw state spells it `shop.is_open`).
-- Timeline gates can block run start until the overlay is confirmed or the submenu is closed.
-- `return_to_main_menu` on `GAME_OVER` before `continue_game_over` skips score, unlock, and save.
-- `UNLOCK` is not a card-selection screen; only `confirm_unlock`.
-- After a multiplayer map vote, `map.local_vote` means wait, not pick a second node.
-
-## Minimal Decision Heuristics
-
-- In combat, spend energy efficiently and avoid ending turn with obvious free value unused.
-- In rewards, take cards only when the upgrade is clear; otherwise skip.
-- In shops, check relics and removal before committing all gold.
-- In events, prefer unlocked options and use the returned fresh state after every branch.
+For per-screen action sequences and strategy rules, follow the playbook and strategy section for the current screen (in-game: injected automatically; external MCP: read [references/screen-playbooks.md](references/screen-playbooks.md) and [references/strategy.md](references/strategy.md)).
 
 <!-- END SHARED PLAY CONTRACT -->
+
+## External MCP Session & Recovery Rules
+
+- **Decision snapshots:** `decide` returns `state`, action descriptors (`available_actions`), and `scene_guidance` from one frame on current mods (the sidecar falls back to separate reads on older mods). A screen change alone needs no state read; fetch guidance only if needed.
+- **Reuse returned state:** Use `act`'s `state`, or a current `final_state` after a `then` plan, for the next decision. Check `plan.stop_reason` and every `plan.steps[].status` first (even if the first action completed: a sidecar can report `rejected` while a step has `outcome_unknown`). If either indicates an unknown outcome, `final_state` may predate that step—get fresh state before deciding and never replay it.
+- **Wait & settle:** For transitions or `pending` needing settlement, use `wait_until_actionable` and its returned `state`; check `actionable`.
+- **Context deduplication:** Session deduplication marks unchanged deck, relic descriptions, ascension effects, glossary, and decision guidance with `*_unchanged` / `glossary_delta`; changes are sent again. If context compaction lost unchanged static blocks, call `get_game_state(full_state=true)` to restore them.
+- **Error details:** `error.status_code` mirrors the API status when present; `internal_error` is unexpected, not retryable. Game-data tools return `collection_not_found` (fix the name), `game_data_unavailable` (check `retryable`), or `invalid_game_data` (do not retry). On `outcome_unknown`, inspect `reconciliation.state` (which does not prove the action's effect) before deciding from fresh state.
 
 ## Reading a Decision
 

@@ -68,6 +68,8 @@ internal static partial class GameActionService
     /// </summary>
     private static readonly RewardSkipScope CardRewardSkips = new();
 
+    internal static bool IsCardRewardSkipped(ulong rewardSetId) => CardRewardSkips.AppliesTo(rewardSetId);
+
     /// <summary>
     /// Mid-turn card play counters. Maintained by the mod since the game's
     /// internal counters are not accessible via reflection. Synchronized to
@@ -156,6 +158,7 @@ internal static partial class GameActionService
             "choose_reward_card" => ExecuteChooseRewardCardAsync(request),
             "skip_reward_cards" => ExecuteSkipRewardCardsAsync(),
             "select_deck_card" => ExecuteSelectDeckCardAsync(request),
+            "skip_card_selection" => ExecuteSkipCardSelectionAsync(),
             "close_cards_view" => ExecuteCloseCardsViewAsync(),
             "confirm_selection" => ExecuteConfirmSelectionAsync(),
             "proceed" => ExecuteProceedAsync(),
@@ -1135,6 +1138,44 @@ internal static partial class GameActionService
     /// the game thread SynchronizationContext. Using ConfigureAwait(false)
     /// would resume on a thread-pool thread and break Godot object access.
     /// </summary>
+    private static async Task<ActionResponsePayload> ExecuteSkipCardSelectionAsync()
+    {
+        var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
+        var screen = GameStateService.ResolveScreen(currentScreen);
+
+        if (!GameStateService.CanSkipCardSelection(currentScreen) ||
+            currentScreen is not NChooseACardSelectionScreen chooseCardScreen)
+        {
+            throw new ApiException(409, "invalid_action", "Action is not available in the current state.", new
+            {
+                action = "skip_card_selection",
+                screen
+            });
+        }
+
+        var skipButton = GameStateService.GetChooseCardSkipButton(currentScreen);
+        if (skipButton == null)
+        {
+            throw new ApiException(409, "invalid_action", "Skip button is not available in the current state.", new
+            {
+                action = "skip_card_selection",
+                screen
+            });
+        }
+
+        skipButton.ForceClick();
+        var stable = await WaitForChooseCardSelectionResolutionAsync(chooseCardScreen, TimeSpan.FromSeconds(10));
+
+        return new ActionResponsePayload
+        {
+            action = "skip_card_selection",
+            status = stable ? "completed" : "pending",
+            stable = stable,
+            message = stable ? "Action completed." : "Action queued but state is still transitioning.",
+            state = GameStateService.BuildStatePayload()
+        };
+    }
+
     private static Task WaitForNextFrameAsync()
     {
         return GameThread.WaitForNextFrameAsync();

@@ -127,7 +127,7 @@ internal static class PredicateRelocationContractTests
         ["CanSelectDeckCard"] = "431892fd136e65182a29484538e54313f4be2988103607d90bf9cc87aec09824",
         ["CanCloseCardsView"] = "d62940a1d25ecee3d06e38ecb7cca95956a609a84f0d5ee0f561a58976999569",
         ["IsClosableCardViewer"] = "0cce7036722ee64baf4b3722427fbfc2288bac9b86006f458029d649dd39bcc1",
-        ["CanConfirmSelection"] = "c3d20b4369c9b9407b89520821923ed48f5932092a4aa2696ea5b710e1522e7f",
+        ["CanConfirmSelection"] = "bc00742ca5b1bb395bc0a37b00d6c2700f5869df5092e8d5a1133985837ce26c",
         ["CanProceed"] = "d98f91ad14646d407b62ff240b059bedf71cbd51d937cec05758cdc9a24f9de2",
         ["CanOpenChest"] = "9bd22c228b9f7400fb78c69e4429dfcb68e295f0d3a118735a596cac43cc8803",
         ["CanChooseTreasureRelic"] = "feee28963f1a3a358f56f00f950bdeaa35002e8f2db5505e02eeb0124fc06a9b",

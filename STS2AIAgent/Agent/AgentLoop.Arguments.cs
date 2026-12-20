@@ -64,10 +64,55 @@ internal sealed partial class AgentLoop
                 return false;
             }
 
-            // A card named by its per-combat id (card_cid, W3) is as complete as one named by position.
-            return string.Equals(action, "play_card", StringComparison.OrdinalIgnoreCase)
-                ? ReadInt(args, "card_index") == null && ReadInt(args, "card_cid") == null
-                : ReadInt(args, "option_index") == null;
+            // A provider-truncated call closes right after {"action":"..."}. If the model supplied
+            // other properties (e.g. card_cid on select_deck_card, option_id or a non-numeric
+            // option_index on choose_rest_option, or reason), the call was not truncated -- let it
+            // reach validation so the model gets the error and can fix its arguments.
+            foreach (var property in args.RootElement.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, "action", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether a streamed <c>play_card</c> call looks truncated right after <c>card_index</c>/<c>card_cid</c>
+    /// (leaving <c>target_index</c> and <c>reason</c> off), rather than a complete call with a wrong field.
+    /// </summary>
+    internal static bool LooksLikeTruncatedTargetAct(string? argumentsJson)
+    {
+        try
+        {
+            using var args = ParseArgs(argumentsJson);
+            var action = ReadString(args, "action")?.Trim().ToLowerInvariant();
+            if (!string.Equals(action, "play_card", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (ReadInt(args, "target_index") != null)
+            {
+                return false;
+            }
+
+            foreach (var property in args.RootElement.EnumerateObject())
+            {
+                if (property.Name is not ("action" or "card_index" or "card_cid"))
+                {
+                    return false;
+                }
+            }
+
+            return ReadInt(args, "card_index") != null || ReadInt(args, "card_cid") != null;
         }
         catch (JsonException)
         {
@@ -177,6 +222,30 @@ internal sealed partial class AgentLoop
 
         return names;
     }
+
+    private static string SerializeIndexError(
+        ActIndexError error,
+        string action,
+        IReadOnlyList<string> legal,
+        int? cardCid,
+        int? cardIndex,
+        int? targetIndex,
+        int? optionIndex,
+        int? x,
+        int? y,
+        string? tool) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            error = AgentErrorEnvelope.ToPayload(error.ToApiException(action, legal)),
+            action,
+            card_cid = cardCid,
+            card_index = cardIndex,
+            target_index = targetIndex,
+            option_index = optionIndex,
+            x,
+            y,
+            tool
+        }, JsonOptions);
 
     private static double ReadTimeoutSeconds(JsonDocument document)
     {

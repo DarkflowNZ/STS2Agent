@@ -48,6 +48,7 @@
               "choose_reward_card",
               "skip_reward_cards",
               "select_deck_card",
+              "skip_card_selection",
               "close_cards_view",
               "confirm_selection",
               "proceed",
@@ -2902,6 +2903,9 @@
             },
             "type": "array"
           },
+          "card_skipped": {
+            "type": "boolean"
+          },
           "pending_card_choice": {
             "type": "boolean"
           },
@@ -3256,6 +3260,9 @@
         "additionalProperties": true,
         "properties": {
           "can_confirm": {
+            "type": "boolean"
+          },
+          "can_skip": {
             "type": "boolean"
           },
           "cards": {

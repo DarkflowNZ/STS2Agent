@@ -214,6 +214,31 @@ class PlayPlanTests(unittest.TestCase):
         client = Client()
         result = execute_plan_act(client, "guided", "play_card", card_cid=99)
         self.assertIn("error", result)
+        self.assertEqual(result["error"]["details"]["valid_field"], "combat.hand[].cid")
+        self.assertEqual(result["error"]["details"]["valid_indices"], [17])
+        self.assertEqual(client.calls, [])
+
+    def test_cid_matching_hand_index_gives_swap_hint(self) -> None:
+        client = Client()
+        result = execute_plan_act(client, "guided", "play_card", card_cid=0)
+        self.assertIn("error", result)
+        self.assertIn("matches hand index i=0", result["error"]["message"])
+        self.assertEqual(result["error"]["details"]["valid_indices"], [17])
+        self.assertEqual(client.calls, [])
+
+    def test_card_cid_on_select_deck_card_returns_option_index_hint(self) -> None:
+        client = Client()
+        client.state = {
+            "screen": "CARD_SELECTION",
+            "available_actions": ["select_deck_card"],
+            "selection": {"cards": [{"i": 0, "line": "Bash"}, {"i": 1, "line": "Strike"}]},
+        }
+        result = execute_plan_act(client, "guided", "select_deck_card", card_cid=17)
+        self.assertIn("error", result)
+        self.assertEqual(result["error"]["code"], "invalid_request")
+        self.assertIn("select_deck_card uses option_index, not card_cid or card_index", result["error"]["message"])
+        self.assertEqual(result["error"]["details"]["valid_field"], "selection.cards")
+        self.assertEqual(result["error"]["details"]["valid_indices"], [0, 1])
         self.assertEqual(client.calls, [])
 
     def test_plain_act_retains_old_shape(self) -> None:

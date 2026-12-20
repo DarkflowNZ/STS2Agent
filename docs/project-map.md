@@ -221,6 +221,7 @@ one action runs at a time.
 - `STS2AIAgent/Agent/CompletionErrors.cs` — empty-completion and reasoning-budget diagnostics.
 - `STS2AIAgent/Agent/AgentErrorEnvelope.cs` — in-process action failure → the same error envelope HTTP would send.
 - `STS2AIAgent/Agent/ActIndexValidator.cs` — rejects a stale index before acting (409 plus valid indices; `OptionPaths`), and `IsUnsettled`.
+- `STS2AIAgent/Agent/ActIndexValidator.Rules.cs` — domain-specific validation and hint helpers for shop, potion, reward, rest-site, and illegal-action diagnostics, plus unique target resolution for `use_potion` and `choose_rest_option`.
 - `STS2AIAgent/Agent/ActJsonParser.cs` — parses the no-tools JSON act fallback.
 - `STS2AIAgent/Agent/AgentTools.cs` — tool schemas for `ReadOnly`, `Play` (last = `act`), `Chat`, vision, and the MCP subset. In-game play omits state readers and offers metadata lookups for decision-critical gaps; external MCP retains its read tools.
 - `STS2AIAgent/Agent/IGameBridge.cs` — the seam interface plus `AgentTurnResult`/`ChatTurn` records (test fakes implement it).
@@ -448,6 +449,7 @@ but hasn't settled; the agent treats a run of these as a stall (`NoProgressPolic
 - `STS2AIAgent/Server/EventChurnPolicy.cs` / `STS2AIAgent/Server/ConsecutiveRepeatSuppressor.cs` — suppress event churn and repeated events.
 - `STS2AIAgent/Llm/OpenAiCompatibleClient.cs` — chat completions with tools, reasoning content, ping, and the tool-calling probe (`ProbeToolCallingAsync`). A successful streamed body is read incrementally: the SSE/JSON decision is made on the first non-blank line, complete lines go to `SseCompletionAccumulator`, and each reasoning delta is reported through `LlmRequest.OnReasoningDelta` while the reply is still arriving.
 - `STS2AIAgent/Llm/SseCompletionAccumulator.cs` — the SSE state of one completion, fed one line at a time: delta/content/reasoning accumulation, whole-`message` tolerance, synthetic tool-call ids. `ParseSsePayload` is this accumulator fed in one pass, so a streamed read and a buffered read cannot disagree.
+- `STS2AIAgent/Llm/TextToolCallParser.cs` — recovers leaked text-embedded tool calls (Gemma 4 `<|tool_call>call:name{...}<tool_call|>` and Qwen/Hermes `<tool_call>{...}</tool_call>`) from `content` into structured `LlmToolCall` entries when the server returns no `tool_calls`.
 - `STS2AIAgent/Llm/LlmTypes.cs` — request and response DTOs, `ResolvedModel`, `LlmException`.
 - `STS2AIAgent/Llm/MaxTokensField.cs` — `max_tokens` vs `max_completion_tokens` per provider.
 - `STS2AIAgent/Llm/ThinkingRequestBuilder.cs` — provider-specific thinking/reasoning request fields.

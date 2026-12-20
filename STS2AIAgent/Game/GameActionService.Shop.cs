@@ -78,7 +78,10 @@ internal static partial class GameActionService
 
         if (!GameStateService.CanOpenShopInventory(currentScreen))
         {
-            throw new ApiException(409, "invalid_action", "Action is not available in the current state.", new
+            var message = currentScreen is NMerchantInventory alreadyOpen && alreadyOpen.IsOpen
+                ? "Shop inventory is already open; do not call open_shop_inventory."
+                : "Action is not available in the current state.";
+            throw new ApiException(409, "invalid_action", message, new
             {
                 action = "open_shop_inventory",
                 screen

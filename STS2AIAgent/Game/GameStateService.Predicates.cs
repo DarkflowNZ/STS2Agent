@@ -174,8 +174,8 @@ internal static partial class GameStateService
     public static bool CanConfirmSelection(IScreenContext? currentScreen)
     {
         if (TryGetCombatHandSelectionMetadata(currentScreen, out _, out var combatMetadata) &&
-            combatMetadata.RequiresConfirmation &&
-            combatMetadata.CanConfirm)
+            combatMetadata.CanConfirm &&
+            (combatMetadata.RequiresConfirmation || combatMetadata.MinSelect < combatMetadata.MaxSelect))
         {
             return true;
         }
@@ -785,6 +785,11 @@ internal static partial class GameStateService
     public static bool CanConfirmUnlock(IScreenContext? currentScreen)
     {
         return GetUnlockConfirmButton(currentScreen) != null;
+    }
+
+    public static bool CanSkipCardSelection(IScreenContext? currentScreen)
+    {
+        return GetChooseCardSkipButton(currentScreen) != null;
     }
 
     private static bool CanAdjustAscension(IScreenContext? currentScreen, int delta)

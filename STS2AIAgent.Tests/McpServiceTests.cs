@@ -61,7 +61,7 @@ internal static class McpServiceTests
         Assert.Equal("9.9.9", info.GetProperty("version").GetString());
         Assert.Equal("2025-03-26", root.GetProperty("result").GetProperty("protocolVersion").GetString());
         var instructions = root.GetProperty("result").GetProperty("instructions").GetString();
-        Assert.Contains("continue_game_over", instructions);
+        Assert.Contains("wait_until_actionable", instructions);
         Assert.Contains("get_game_state", instructions);
         Assert.Contains("use decide", instructions);
         Assert.Equal(PlayPrompt.McpInstructions, instructions);
@@ -117,8 +117,13 @@ internal static class McpServiceTests
 
         var read = await Rpc(server, """{"jsonrpc":"2.0","id":13,"method":"resources/read","params":{"uri":"sts2://skill/play-contract"}}""");
         var text = read.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString();
-        Assert.Contains("continue_game_over", text);
-        Assert.Contains("local_vote", text);
+        Assert.Contains("available_actions", text);
+        Assert.Contains("wait_until_actionable", text);
+
+        var readPlaybooks = await Rpc(server, """{"jsonrpc":"2.0","id":14,"method":"resources/read","params":{"uri":"sts2://skill/screen-playbooks"}}""");
+        var playbooksText = readPlaybooks.GetProperty("result").GetProperty("contents")[0].GetProperty("text").GetString();
+        Assert.Contains("continue_game_over", playbooksText);
+        Assert.Contains("local_vote", playbooksText);
     }
 
     public static async Task ToolsCall_GetGameStateAndAct()

@@ -36,6 +36,9 @@ internal static class RewardSkipScopeContractTests
         Assert.Contains("NRewardsScreen", resolver);
         Assert.Contains("NCardRewardSelectionScreen", resolver);
         Assert.Contains("GetInstanceId()", resolver);
+
+        var payload = AgentSourceFixture.MethodBody(stateSource, "BuildRewardPayload");
+        Assert.Contains("GameActionService.IsCardRewardSkipped(GetRewardSetId(currentScreen))", payload);
     }
 
     public static void SkipRewardCardsRecordsTheScope()

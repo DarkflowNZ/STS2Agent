@@ -41,6 +41,7 @@ internal static class PromptStateDietTests
         Assert.Equal(9, root.GetProperty("combat").GetProperty("threat").GetProperty("incoming").GetInt32(), "Unknown/future keys pass through.");
         var strike = root.GetProperty("combat").GetProperty("hand")[0];
         Assert.Equal(17, strike.GetProperty("cid").GetInt32());
+        Assert.False(strike.TryGetProperty("i", out _), "When all cards have cid, hand index i is stripped.");
         Assert.Equal(1, strike.GetProperty("vs").GetArrayLength());
         Assert.True(output.Contains("打击", StringComparison.Ordinal), "Chinese text stays literal.");
         Assert.True(output.Length <= Combat.Replace("\n", "").Replace("  ", "").Length * 0.8,
@@ -83,6 +84,78 @@ internal static class PromptStateDietTests
         var top = Parse(PromptStateDiet.Apply(Combat, DietRules.NullTopLevelSections));
         Assert.False(top.TryGetProperty("shop", out _));
         Assert.True(top.TryGetProperty("combat", out _));
+
+        const string withThreatLists = """
+            {"screen":"COMBAT","in_combat":true,
+             "combat":{"threat":{"max_block":{"block":5,"cids":[17],"cards":[0]},
+                                 "kill_options":[{"enemy":0,"cids":[17],"cards":[0]}]},
+                       "hand":[{"i":0,"cid":17,"line":"Strike","playable":true},
+                               {"i":1,"cid":18,"line":"Defend","playable":true}]}}
+            """;
+        var cidOnly = Parse(PromptStateDiet.Apply(withThreatLists, DietRules.HandCidOnly)).GetProperty("combat");
+        Assert.False(cidOnly.GetProperty("hand")[0].TryGetProperty("i", out _));
+        Assert.Equal(17, cidOnly.GetProperty("hand")[0].GetProperty("cid").GetInt32());
+        Assert.False(cidOnly.GetProperty("threat").GetProperty("max_block").TryGetProperty("cards", out _));
+        Assert.Equal(17, cidOnly.GetProperty("threat").GetProperty("max_block").GetProperty("cids")[0].GetInt32());
+        Assert.False(cidOnly.GetProperty("threat").GetProperty("kill_options")[0].TryGetProperty("cards", out _));
+        Assert.Equal(17, cidOnly.GetProperty("threat").GetProperty("kill_options")[0].GetProperty("cids")[0].GetInt32());
+
+        const string missingCid = """
+            {"screen":"COMBAT","in_combat":true,
+             "combat":{"threat":{"max_block":{"block":5,"cids":[17],"cards":[0]}},
+                       "hand":[{"i":0,"cid":17,"line":"Strike","playable":true},
+                               {"i":1,"cid":null,"line":"Mystery","playable":true}]}}
+            """;
+        var fallback = Parse(PromptStateDiet.Apply(missingCid, DietRules.HandCidOnly)).GetProperty("combat");
+        Assert.Equal(0, fallback.GetProperty("hand")[0].GetProperty("i").GetInt32(), "Missing cid keeps hand i as fallback.");
+        Assert.Equal(0, fallback.GetProperty("threat").GetProperty("max_block").GetProperty("cards")[0].GetInt32());
+
+        const string noisyFrame = """
+            {"version":14,"native_profile_id":1,"screen":"COMBAT","in_combat":true,
+             "multiplayer":{"is_multiplayer":false,"player_count":1},
+             "combat":{"player":{"hp":"50/80","block":0,"energy":3,"stars":0,"focus":0,"orbs":[],"arrows":[],"available_arrows":0,"melody":null,"pets":[],"pet_missing":false,"powers":[]},
+                       "players":[{"player_id":"1","is_local":true,"current_hp":50}],
+                       "lethal_risks":[],"exhaust":[],
+                       "enemies":[{"i":0,"hp":"20/40","base_max_hp":38,"alive":true,"powers":[],"intents":[{"i":0,"intent_type":"Attack","label":null,"damage":10,"hits":1,"total_damage":10,"status_card_count":0}]},
+                                  {"i":1,"hp":"0/20","base_max_hp":20,"alive":false,"block":0,"intent":"DEAD","move_id":"DEAD","powers":[],"intents":[{"i":0,"intent_type":"None"}]}]},
+             "run":{"hp":"50/80","gold":100,"deck_stats":null,"dominion_id":null,"custom":false,"rotating_character":false,
+                    "relic_stacks":[-1,-1],
+                    "players":[{"player_id":"1","is_local":true,"current_hp":50}],
+                    "potions":[{"i":0,"potion_id":"FIRE_POTION","line":"0: Fire","usable":true},
+                               {"i":1,"potion_id":null,"line":"1: 空","description":null,"usable":false,"discard":false,"target":null,"targets":[]}]}}
+            """;
+        var soloParty = Parse(PromptStateDiet.Apply(noisyFrame, DietRules.SoloDropsRedundantParty));
+        Assert.False(soloParty.TryGetProperty("multiplayer", out _));
+        Assert.False(soloParty.GetProperty("combat").TryGetProperty("players", out _));
+        Assert.False(soloParty.GetProperty("run").TryGetProperty("players", out _));
+
+        var combatNoise = Parse(PromptStateDiet.Apply(noisyFrame, DietRules.CombatDynamicNoise)).GetProperty("combat");
+        var player = combatNoise.GetProperty("player");
+        Assert.False(player.TryGetProperty("arrows", out _));
+        Assert.False(player.TryGetProperty("available_arrows", out _));
+        Assert.False(player.TryGetProperty("melody", out _));
+        Assert.False(player.TryGetProperty("orbs", out _));
+        Assert.False(player.TryGetProperty("stars", out _));
+        Assert.False(player.TryGetProperty("focus", out _));
+        Assert.False(player.TryGetProperty("pets", out _));
+        Assert.False(player.TryGetProperty("pet_missing", out _));
+        Assert.False(player.TryGetProperty("powers", out _));
+        Assert.False(combatNoise.TryGetProperty("lethal_risks", out _));
+        Assert.False(combatNoise.TryGetProperty("exhaust", out _));
+        Assert.False(combatNoise.GetProperty("enemies")[0].TryGetProperty("base_max_hp", out _));
+        Assert.False(combatNoise.GetProperty("enemies")[0].GetProperty("intents")[0].TryGetProperty("status_card_count", out _));
+        Assert.False(combatNoise.GetProperty("enemies")[1].TryGetProperty("intents", out _), "Dead enemy drops stale intents.");
+
+        var runNoise = Parse(PromptStateDiet.Apply(noisyFrame, DietRules.RunDynamicNoise));
+        Assert.False(runNoise.TryGetProperty("version", out _));
+        Assert.False(runNoise.TryGetProperty("native_profile_id", out _));
+        var runObj = runNoise.GetProperty("run");
+        Assert.False(runObj.TryGetProperty("deck_stats", out _));
+        Assert.False(runObj.TryGetProperty("custom", out _));
+        Assert.False(runObj.TryGetProperty("relic_stacks", out _), "All -1 relic_stacks dropped.");
+        var emptySlot = runObj.GetProperty("potions")[1];
+        Assert.Equal("1: 空", emptySlot.GetProperty("line").GetString());
+        Assert.False(emptySlot.TryGetProperty("usable", out _), "Empty potion slot drops redundant flags.");
     }
 
     public static void MultiplayerAndOutOfCombatKeepTheirData()

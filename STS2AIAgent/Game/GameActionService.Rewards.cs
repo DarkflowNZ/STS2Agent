@@ -767,6 +767,9 @@ internal static partial class GameActionService
             var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
             if (!ReferenceEquals(currentScreen, previousScreen))
             {
+                // NCardRewardSelectionScreen opens a few frames before its holders appear; wait for them.
+                if (currentScreen is NCardRewardSelectionScreen && GameStateService.GetCardRewardOptions(currentScreen).Count == 0)
+                    continue;
                 return true;
             }
 

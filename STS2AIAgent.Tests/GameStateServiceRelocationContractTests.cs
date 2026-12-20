@@ -117,8 +117,8 @@ internal static class GameStateServiceRelocationContractTests
         // v0.113.0: the character_select session phase is read from GetRunLobby, covering all mode screens.
         ["BuildSessionPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "17ec0b83ff3bf6c31fdc0755911ff491f97b3b063e79084b81e3af7b59cc007d"),
         ["BuildAvailableActionsPayload"] = ("STS2AIAgent/Game/GameStateService.cs", "f94bfce253aebe76836b96be74844eac681be85f9448f50c96a7617bcd7fb1ad"),
-        // v0.113.0: advertises buy_blitz_entry at a Blitz merchant; Phase 3 guards BuildGameOverPayload.
-        ["EnumerateAvailableActions"] = ("STS2AIAgent/Game/GameStateService.cs", "5bf1c34ac47e2fde1471b1d102361ae79fb357891eeff8fb4692ed30aee9025f"),
+        // v0.113.0: advertises buy_blitz_entry at a Blitz merchant; Phase 3 guards BuildGameOverPayload; advertises skip_card_selection.
+        ["EnumerateAvailableActions"] = ("STS2AIAgent/Game/GameStateService.cs", "eaf8c62203aafcb4997089c9c17a54264a9f875a88a418df597471989f6e9afe"),
         ["ResolveScreen"] = ("STS2AIAgent/Game/GameStateService.cs", "2d5f3c899e556f73ecd366debaee5110c253eedcb86b0b85de591e5a95d37ed3"),
         ["FindActiveCombatRoom"] = ("STS2AIAgent/Game/GameStateService.cs", "42717fd1bfc51e6798bf5336d03ee7dad905a31236f6424d0c0702a16de6b60f"),
         ["GetLocalPlayer"] = ("STS2AIAgent/Game/GameStateService.cs", "4d521866d4f33356a64c6346f8151bc401181c256b001360a729386efbf612df"),
@@ -147,7 +147,7 @@ internal static class GameStateServiceRelocationContractTests
         ["GetDeckSelectionPrompt"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "5a1bdce01a3088d1d059133d6db6385551b89bffe06c0b93f335b8093e239ea0"),
         ["TryGetCombatHandSelection"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "01bf3fe0bb9b32d9c85a7f28043fbd8e87c748f23e514e50ab105f1fe3c800a3"),
         ["TryGetCombatHandSelectionPrefs"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "cfab6598bf4a45c0f50afe83b2486e08561241a30e7bbb596402dd82788f1312"),
-        ["TryGetCombatHandSelectionMetadata"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "b01c098c7b1084469d51c4f32a54e32ea9ca5864339e6e50e557e92aeb9e2e0a"),
+        ["TryGetCombatHandSelectionMetadata"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "7f9e1933903c7b09f1b1496e5cabd82da823653d63b095afc7563fa279289b7e"),
         ["GetCombatHandSelectedCount"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "3e7e088c6ab30026059da637883d68da79aa2aa9d85a9d9e242384ce5af1f76b"),
         ["TryGetCombatHandConfirmButton"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "be044bf686380cde9736260bd451967f7311da8052a48d0b38af9ad6047db2d4"),
         ["SafeReadString"] = ("STS2AIAgent/Game/GameStateService.cs", "6ed41507cedaa50ace5edc406cfa4dbb59f73587b1e5d3d32626b7ec1e8dbc93"),
@@ -192,7 +192,7 @@ internal static class GameStateServiceRelocationContractTests
         ["BuildMultiplayerPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "dbcf9cf6a201c8349e4656c72012d096e9e1dc3fafe0adc4bc27891bcfae9546"),
         ["BuildMultiplayerLobbyPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "0370cd7fb6abc690af47ac5b0f3cc7db1424d214f5efa840af620d5761add1aa"),
         ["BuildMapPayload"] = ("STS2AIAgent/Game/GameStateService.Map.cs", "6a6615b8d4cf3fcd04e122ee512c33bbcd9f55ff17cb61883109dc39ed3daef0"),
-        ["BuildSelectionPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "caafc3b4e19f49a932ed333491f95f2df1c36134d4d1c51a22a3be1a95c1c011"),
+        ["BuildSelectionPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "c27ef03968743ba0270e736e6e98d03f15d88f154010d046dca9a604c0425952"),
         // v0.113.0: builds for every run-lobby screen and reports mode (standard/blitz/dread/custom).
         ["BuildCharacterSelectPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "fe965332c6c3ebd6434a38ca80c8db098ac3d05f009bcf26682f924a2ac6ef88"),
         ["BuildEventPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "072fb8972e2738c52551e7c6e4902daa8d62747f826cfeb60060a58f5c6f5da6"),
@@ -204,7 +204,7 @@ internal static class GameStateServiceRelocationContractTests
         ["BuildUnlockPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "381074670c939c328228fa0fb3211e2a6cc85817f6cea702bcb143a395b4bc0c"),
         ["BuildChestPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "74bc5f11e0d71eec527e0b00b040a2b7d614459d24673f45e1300618b5c6a339"),
         ["BuildTreasureRelicOptions"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "a8ff8817b414c1380a77ec3c224ccaf954ffd3b7bfbecadabe83a1ea2819502d"),
-        ["BuildRewardPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "b81266997e9f77fc59e5b8d7233f610f77e0f28f3b6dc0b4c0d9936b6f27ef9a"),
+        ["BuildRewardPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "17a01f4af3884840698b75175cd7db860448ce819eea6a53b61fdf0de87bb669"),
         ["BuildBundlePayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "0e53cc5c87fec6b0d83235d0facb6e6ae401270949d5551b3df3abef536909fa"),
         ["BuildModalPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "e50fe34507468878d3af92cf543889a8dbc320d1a93a086db164e3c0b973d7b6"),
         ["BuildGameOverPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "b152e93a13d1239bf1c9817b9cb33220f397ac755ea3667968fdf6175c2cc1ce"),

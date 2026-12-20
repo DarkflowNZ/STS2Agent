@@ -91,6 +91,28 @@ internal static class AutopilotPolicyTests
         var specialCardRow = Decide("""{"screen":"REWARD","available_actions":["claim_reward","collect_rewards_and_proceed"],"reward":{"rewards":[{"i":0,"line":"SpecialCard: 选择特殊牌","claimable":true},{"i":1,"line":"Gold: 获得 25 金币","claimable":true}],"cards":[]}}""");
         Assert.Equal("claim_reward", specialCardRow.Action, "SpecialCard rows require model choice and must not trigger collect_rewards_and_proceed.");
         Assert.Equal(1, specialCardRow.OptionIndex);
+
+        var loneCardRow = Decide("""{"screen":"REWARD","available_actions":["claim_reward","collect_rewards_and_proceed","resolve_rewards"],"reward":{"pending_card_choice":false,"card_skipped":false,"can_proceed":true,"rewards":[{"i":0,"line":"Card: Add a card to your deck.","claimable":true}],"cards":[]}}""");
+        Assert.Equal("claim_reward", loneCardRow.Action, "An unskipped plain Card row is opened automatically so the model sees the card choices.");
+        Assert.Equal(0, loneCardRow.OptionIndex);
+        Assert.Equal("reward_open_card", loneCardRow.RuleId);
+
+        var skippedCardRow = Decide("""{"screen":"REWARD","available_actions":["claim_reward","collect_rewards_and_proceed","resolve_rewards"],"reward":{"pending_card_choice":false,"card_skipped":true,"can_proceed":true,"rewards":[{"i":0,"line":"Card: Add a card to your deck.","claimable":true}],"cards":[]}}""");
+        Assert.Equal("collect_rewards_and_proceed", skippedCardRow.Action, "A lone Card row that was already skipped proceeds instead of re-opening.");
+        Assert.Equal("reward_collect_all", skippedCardRow.RuleId);
+
+        var skippedCardWithFullBeltPotion = Decide("""{"screen":"REWARD","available_actions":["claim_reward","collect_rewards_and_proceed","discard_potion"],"reward":{"pending_card_choice":false,"card_skipped":true,"can_proceed":true,"rewards":[{"i":0,"line":"Card: Add a card to your deck.","claimable":true},{"i":1,"line":"Potion: Fire Potion","claimable":false}],"cards":[]}}""");
+        Assert.False(skippedCardWithFullBeltPotion.ShouldAct, "A skipped card with a full-belt potion still yields to the model instead of re-opening or proceeding.");
+
+        var skippedTwoCardRows = Decide("""{"screen":"REWARD","available_actions":["claim_reward","collect_rewards_and_proceed"],"reward":{"pending_card_choice":false,"card_skipped":true,"can_proceed":true,"rewards":[{"i":0,"line":"Card: Add a card to your deck.","claimable":true},{"i":1,"line":"Card: Add a card to your deck.","claimable":true}],"cards":[]}}""");
+        Assert.False(skippedTwoCardRows.ShouldAct, "Skipping one of multiple card rewards must neither re-open nor auto-proceed past the other card reward.");
+
+        Assert.False(Decide("""{"screen":"REWARD","available_actions":["claim_reward","collect_rewards_and_proceed"],"reward":{"pending_card_choice":false,"card_skipped":false,"rewards":[{"i":0,"line":"SpecialCard: 选择特殊牌","claimable":true}],"cards":[]}}""").ShouldAct,
+            "SpecialCard rows stay with the model.");
+        Assert.False(Decide("""{"screen":"REWARD","available_actions":["claim_reward","collect_rewards_and_proceed"],"reward":{"pending_card_choice":false,"card_skipped":false,"rewards":[{"i":0,"line":"LinkedRewardSet: 选择一项","claimable":true}],"cards":[]}}""").ShouldAct,
+            "LinkedRewardSet rows stay with the model.");
+        Assert.False(Decide("""{"screen":"REWARD","available_actions":["claim_reward","collect_rewards_and_proceed"],"reward":{"pending_card_choice":false,"card_skipped":false,"rewards":[{"i":0,"line":"RemoveCard: 移除一张牌","claimable":true}],"cards":[]}}""").ShouldAct,
+            "RemoveCard rows stay with the model.");
     }
 
     public static void SingleOptionScreensAreResolved()

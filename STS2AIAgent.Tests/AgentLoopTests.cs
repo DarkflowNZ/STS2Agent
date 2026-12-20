@@ -200,6 +200,161 @@ internal static class ActIndexValidatorTests
         Assert.False(ActIndexValidator.IsUnsettled("null"));
         Assert.False(ActIndexValidator.IsUnsettled("true"));
     }
+
+    public static void CardCidResolutionAndSwapHints()
+    {
+        const string handState = """{"screen":"COMBAT","available_actions":["play_card","end_turn"],"combat":{"hand":[{"i":0,"cid":11,"line":"Strike","playable":true,"targets":[0]},{"i":1,"cid":12,"line":"Defend","playable":true,"targets":[]}],"enemies":[{"i":0,"alive":true,"hittable":true}]}}""";
+        const string actions = """[{"name":"play_card","requires_index":true}]""";
+
+        // Valid cid resolves cleanly to current hand index.
+        Assert.Null(ActIndexValidator.ResolveCardCid(12, handState, out var resolved));
+        Assert.Equal(1, resolved);
+
+        // Negative cid reports card_cid (not card_index -1) and valid cids.
+        var neg = ActIndexValidator.ResolveCardCid(-3, handState, out var negIndex);
+        Assert.NotNull(neg);
+        Assert.Null(negIndex);
+        Assert.Equal("card_cid", neg!.Field);
+        Assert.Equal(-3, neg.Submitted);
+        Assert.Equal("combat.hand[].cid", neg.ValidField);
+        Assert.True(neg.ValidIndices.SequenceEqual(new[] { 11, 12 }));
+        Assert.Contains("card_cid -3 must be >= 0", neg.Message);
+
+        // Hand index passed into card_cid gets a clear swap hint.
+        var swappedToCid = ActIndexValidator.ResolveCardCid(0, handState, out var swappedIndex);
+        Assert.NotNull(swappedToCid);
+        Assert.Null(swappedIndex);
+        Assert.Equal("card_cid", swappedToCid!.Field);
+        Assert.Equal(0, swappedToCid.Submitted);
+        Assert.Contains("matches hand index i=0", swappedToCid.Message);
+        Assert.Contains("card_index=0", swappedToCid.Message);
+        Assert.True(swappedToCid.ValidIndices.SequenceEqual(new[] { 11, 12 }));
+
+        // cid passed into card_index gets a clear swap hint.
+        var swappedToIndex = ActIndexValidator.Validate("play_card", 12, null, null, actions, handState);
+        Assert.NotNull(swappedToIndex);
+        Assert.Equal("card_index", swappedToIndex!.Field);
+        Assert.Equal(12, swappedToIndex.Submitted);
+        Assert.Contains("matches card_cid=12", swappedToIndex.Message);
+        Assert.Contains("card_cid=12", swappedToIndex.Message);
+
+        // then[] requiring cid keeps StopReason == illegal_action and explains why in Detail.
+        var step = TurnPlanPolicy.Parse("""{"action":"play_card","card_index":0}""").First!;
+        var resolution = TurnPlanPolicy.Resolve(step, handState, requireCid: true);
+        Assert.Equal(TurnPlanStopReasons.IllegalAction, resolution.StopReason);
+        Assert.Contains("requires card_cid", resolution.Detail ?? "");
+    }
+
+    public static void PotionCardSelectionAndRestOptionHints()
+    {
+        const string selectionState = """{"screen":"CARD_SELECTION","in_combat":true,"available_actions":["select_deck_card"],"combat":{"hand":[{"i":0,"cid":14,"line":"Strike"}]},"selection":{"kind":"choose_card_select","min":1,"max":1,"selected":0,"confirm":false,"cards":[{"i":0,"line":"Bash"},{"i":1,"line":"Pommel Strike"},{"i":2,"line":"Shrug It Off"}]}}""";
+        const string selectActions = """[{"name":"select_deck_card","requires_index":true}]""";
+
+        // Passing card_cid instead of option_index on select_deck_card explains the field mismatch.
+        var missingWithCid = ActIndexValidator.Validate("select_deck_card", null, null, null, selectActions, selectionState, cardCid: 14);
+        Assert.NotNull(missingWithCid);
+        Assert.Equal("option_index", missingWithCid!.Field);
+        Assert.Contains("selection.cards", missingWithCid.Message);
+        Assert.Contains("not card_cid or card_index", missingWithCid.Message);
+        Assert.True(missingWithCid.ValidIndices.SequenceEqual(new[] { 0, 1, 2 }));
+
+        // Passing a combat.hand[].cid as option_index on select_deck_card gives a clear swap hint.
+        var cidInOption = ActIndexValidator.Validate("select_deck_card", null, null, 14, selectActions, selectionState);
+        Assert.NotNull(cidInOption);
+        Assert.Equal("option_index", cidInOption!.Field);
+        Assert.Contains("combat.hand[].cid=14", cidInOption.Message);
+        Assert.Contains("selection.cards[].i: [0, 1, 2]", cidInOption.Message);
+
+        const string restState = """{"screen":"REST","in_combat":false,"available_actions":["choose_rest_option"],"rest":{"options":[{"i":0,"option_id":"HEAL","line":"Rest","enabled":true,"requires_target":false,"valid_target_indices":[]},{"i":1,"option_id":"SMITH","line":"Smith","enabled":false,"requires_target":false,"valid_target_indices":[]},{"i":2,"option_id":"MEND","line":"Mend","enabled":true,"requires_target":true,"valid_target_indices":[1]}]}}""";
+        const string restActions = """[{"name":"choose_rest_option","requires_index":true}]""";
+
+        // Disabled rest option is rejected up front with enabled indices and option_id labels.
+        var disabledRest = ActIndexValidator.Validate("choose_rest_option", null, null, 1, restActions, restState);
+        Assert.NotNull(disabledRest);
+        Assert.True(disabledRest!.Locked);
+        Assert.Contains("option_index 1 (SMITH) is disabled", disabledRest.Message);
+        Assert.Contains("0=HEAL, 2=MEND", disabledRest.Message);
+        Assert.True(disabledRest.ValidIndices.SequenceEqual(new[] { 0, 2 }));
+
+        // Missing option_index on choose_rest_option lists enabled option_id mappings.
+        var missingRest = ActIndexValidator.Validate("choose_rest_option", null, null, null, restActions, restState);
+        Assert.NotNull(missingRest);
+        Assert.Contains("0=HEAL, 2=MEND", missingRest!.Message);
+        Assert.True(missingRest.ValidIndices.SequenceEqual(new[] { 0, 2 }));
+
+        // Rest option requiring target_index (e.g. MEND in co-op) validates valid_target_indices.
+        var missingTarget = ActIndexValidator.Validate("choose_rest_option", null, null, 2, restActions, restState);
+        Assert.NotNull(missingTarget);
+        Assert.Equal("target_index", missingTarget!.Field);
+        Assert.True(missingTarget.ValidIndices.SequenceEqual(new[] { 1 }));
+
+        var badTarget = ActIndexValidator.Validate("choose_rest_option", null, 0, 2, restActions, restState);
+        Assert.NotNull(badTarget);
+        Assert.Equal("target_index", badTarget!.Field);
+        Assert.True(badTarget.ValidIndices.SequenceEqual(new[] { 1 }));
+
+        Assert.Null(ActIndexValidator.Validate("choose_rest_option", null, 1, 2, restActions, restState));
+    }
+
+    public static void PotionAndClaimRewardValidationAndUniqueTarget()
+    {
+        const string potionState = """{"screen":"COMBAT","in_combat":true,"available_actions":["use_potion","discard_potion"],"run":{"potions":[{"i":0,"potion_id":null,"usable":false,"discard":false,"targets":[]},{"i":1,"potion_id":"FIRE_POTION","usable":true,"discard":true,"target":"enemy","targets":[0,2]},{"i":2,"potion_id":"FAIRY_IN_A_BOTTLE","usable":false,"discard":true,"targets":[]},{"i":3,"potion_id":"WEAK_POTION","usable":true,"discard":true,"target":"enemy","targets":[1]}]}}""";
+        const string potionActions = """[{"name":"use_potion","requires_index":true},{"name":"discard_potion","requires_index":true}]""";
+
+        // Empty potion slot is rejected with usable slot list.
+        var emptySlot = ActIndexValidator.Validate("use_potion", null, null, 0, potionActions, potionState);
+        Assert.NotNull(emptySlot);
+        Assert.True(emptySlot!.Locked);
+        Assert.Contains("empty potion slot", emptySlot.Message);
+        Assert.Contains("1=FIRE_POTION, 3=WEAK_POTION", emptySlot.Message);
+        Assert.True(emptySlot.ValidIndices.SequenceEqual(new[] { 1, 3 }));
+
+        // Non-usable potion slot (e.g. Fairy in a Bottle) is rejected for use_potion but allowed for discard_potion.
+        var unusableSlot = ActIndexValidator.Validate("use_potion", null, null, 2, potionActions, potionState);
+        Assert.NotNull(unusableSlot);
+        Assert.True(unusableSlot!.Locked);
+        Assert.Contains("FAIRY_IN_A_BOTTLE", unusableSlot.Message);
+        Assert.Contains("not usable right now", unusableSlot.Message);
+        Assert.Null(ActIndexValidator.Validate("discard_potion", null, null, 2, potionActions, potionState));
+
+        // Empty slot is also rejected for discard_potion.
+        var emptyDiscard = ActIndexValidator.Validate("discard_potion", null, null, 0, potionActions, potionState);
+        Assert.NotNull(emptyDiscard);
+        Assert.True(emptyDiscard!.Locked);
+        Assert.True(emptyDiscard.ValidIndices.SequenceEqual(new[] { 1, 2, 3 }));
+
+        // Targeted potion requires target_index and validates it against run.potions[].targets.
+        var missingPotionTarget = ActIndexValidator.Validate("use_potion", null, null, 1, potionActions, potionState);
+        Assert.NotNull(missingPotionTarget);
+        Assert.Equal("target_index", missingPotionTarget!.Field);
+        Assert.Equal("run.potions[].targets", missingPotionTarget.ValidField);
+        Assert.True(missingPotionTarget.ValidIndices.SequenceEqual(new[] { 0, 2 }));
+
+        var badPotionTarget = ActIndexValidator.Validate("use_potion", null, 1, 1, potionActions, potionState);
+        Assert.NotNull(badPotionTarget);
+        Assert.Equal("target_index", badPotionTarget!.Field);
+        Assert.True(badPotionTarget.ValidIndices.SequenceEqual(new[] { 0, 2 }));
+
+        Assert.Null(ActIndexValidator.Validate("use_potion", null, 2, 1, potionActions, potionState));
+
+        // Unique target resolution works for single-target use_potion (slot 3 -> [1]) and returns null for multi-target (slot 1 -> [0,2]).
+        Assert.Equal(1, ActIndexValidator.ResolveUniqueTarget("use_potion", 3, potionState));
+        Assert.Null(ActIndexValidator.ResolveUniqueTarget("use_potion", 1, potionState));
+        Assert.Null(ActIndexValidator.ResolveUniqueTarget("use_potion", 0, potionState));
+
+        // claim_reward rejects unclaimable rows (e.g. potion reward when belt is full) and lists claimable rows.
+        const string rewardState = """{"screen":"REWARD","in_combat":false,"available_actions":["claim_reward"],"reward":{"rewards":[{"i":0,"line":"Gold: 25 Gold","claimable":true},{"i":1,"line":"Potion: Fire Potion","claimable":false},{"i":2,"line":"Card: Add a card","claimable":true}]}}""";
+        const string rewardActions = """[{"name":"claim_reward","requires_index":true}]""";
+
+        var unclaimable = ActIndexValidator.Validate("claim_reward", null, null, 1, rewardActions, rewardState);
+        Assert.NotNull(unclaimable);
+        Assert.True(unclaimable!.Locked);
+        Assert.Contains("not claimable right now", unclaimable.Message);
+        Assert.Contains("0=Gold, 2=Card", unclaimable.Message);
+        Assert.True(unclaimable.ValidIndices.SequenceEqual(new[] { 0, 2 }));
+
+        Assert.Null(ActIndexValidator.Validate("claim_reward", null, null, 0, rewardActions, rewardState));
+    }
 }
 
 internal static class AgentLoopTests
@@ -835,6 +990,9 @@ internal static class AgentLoopTests
             .PlayOnceAsync(CancellationToken.None);
         Assert.Equal(0, rejected.ActCalls, "A first act the game never took runs none of its plan.");
         Assert.Null(rejectedResult.PlanSteps);
+        Assert.Contains("card_cid 77", rejectedResult.Error ?? "");
+        Assert.True(!(rejectedResult.Error ?? "").Contains("card_index -1", StringComparison.Ordinal),
+            "Missing card_cid must not masquerade as card_index -1.");
 
         var settings = AgentSettings.CreateDefault();
         settings.TurnPlansEnabled = false;
@@ -2018,6 +2176,15 @@ internal static class AgentLoopTests
         Assert.False(AgentLoop.LooksLikeTruncatedAct("{\"action\":\"end_turn\"}"));
         Assert.False(AgentLoop.LooksLikeTruncatedAct("{\"action\":\"play_card\",\"card_cid\":17}"),
             "A card named by card_cid is complete (W3).");
+        Assert.False(AgentLoop.LooksLikeTruncatedAct("{\"action\":\"select_deck_card\",\"card_cid\":14,\"reason\":\"Pick Strike\"}"),
+            "Wrong parameter on select_deck_card is not a truncated stream.");
+        Assert.False(AgentLoop.LooksLikeTruncatedAct("{\"action\":\"choose_rest_option\",\"option_id\":\"SMITH\",\"reason\":\"Upgrade\"}"),
+            "Wrong parameter on choose_rest_option is not a truncated stream.");
+        Assert.False(AgentLoop.LooksLikeTruncatedAct("{\"action\":\"choose_rest_option\",\"option_index\":\"SMITH\"}"),
+            "Non-numeric option_index is not a truncated stream.");
+        Assert.True(AgentLoop.LooksLikeTruncatedTargetAct("{\"action\":\"play_card\",\"card_index\":0}"));
+        Assert.False(AgentLoop.LooksLikeTruncatedTargetAct("{\"action\":\"play_card\",\"card_index\":0,\"reason\":\"hit\"}"));
+        Assert.False(AgentLoop.LooksLikeTruncatedTargetAct("{\"action\":\"select_deck_card\",\"card_cid\":14,\"reason\":\"pick\"}"));
         Assert.False(AgentLoop.LooksLikeTruncatedAct("{\"action\":"));
         Assert.True(AgentLoop.IsMissingIndexError("target_index must come from the latest payload for this card."));
         Assert.True(AgentLoop.IsMissingIndexError("card_index must come from the latest combat.hand."));
@@ -2031,6 +2198,475 @@ internal static class AgentLoopTests
     /// the reply is streaming reaches the caller that shows it. Without this line the whole streaming
     /// path exists and nothing in game ever sees it.
     /// </summary>
+    public static async Task ReplyJsonOmitsPlanTurnInstruction()
+    {
+        var settings = AgentSettings.CreateDefault();
+        settings.TurnPlansEnabled = true;
+        settings.Models[0].SupportsTools = false;
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion { Content = """{"action":"play_card","card_index":0,"reason":"hit"}""" }
+        });
+        var bridge = PlanBridge();
+        var result = await new AgentLoop(bridge, factory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("play_card", result.Acted);
+        var sentText = string.Join("\n", factory.Requests[0].Messages.Select(m => m.Content ?? ""));
+        Assert.Contains(PlayPrompt.JsonActFallback, sentText);
+        Assert.True(!sentText.Contains(PlayPrompt.PlanTurnInstruction, StringComparison.Ordinal),
+            "ReplyJson models must not be instructed to use card_cid/then alongside JsonActFallback.");
+        Assert.Contains("\"card_cid\"", sentText);
+        Assert.True(!PlayPrompt.JsonActFallback.Contains("card_index", StringComparison.Ordinal),
+            "ReplyJson fallback should advertise only card_cid for play_card.");
+
+        foreach (var (label, toolList) in new[] { ("PlayInGame", AgentTools.PlayInGame), ("PlayInGameSingle", AgentTools.PlayInGameSingle) })
+        {
+            var actParams = JsonDocument.Parse(JsonSerializer.Serialize(toolList.Single(t => t.Name == "act").Parameters))
+                .RootElement.GetProperty("properties");
+            Assert.True(actParams.TryGetProperty("card_cid", out _), label + " must expose card_cid.");
+            Assert.False(actParams.TryGetProperty("card_index", out _), label + " must not expose card_index.");
+        }
+    }
+
+    public static async Task CombatCardSelectionOmitsPlanTurnAndRecoversFromCardCid()
+    {
+        var settings = AgentSettings.CreateDefault();
+        settings.TurnPlansEnabled = true;
+        var bridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"CARD_SELECTION","in_combat":true,"available_actions":["select_deck_card"],"combat":{"hand":[{"i":0,"cid":14,"line":"Strike","targets":[0]}]},"selection":{"kind":"choose_card_select","min":1,"max":1,"selected":0,"confirm":false,"cards":[{"i":0,"line":"Bash"},{"i":1,"line":"Pommel Strike"},{"i":2,"line":"Shrug It Off"}]}}""",
+            AvailableActionsJson = """[{"name":"select_deck_card","requires_index":true}]"""
+        };
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "bad", Name = "act", ArgumentsJson = """{"action":"select_deck_card","card_cid":14,"reason":"Pick Strike"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "good", Name = "act", ArgumentsJson = """{"action":"select_deck_card","option_index":1,"reason":"Pick Pommel Strike"}""" } }
+            }
+        });
+
+        var result = await new AgentLoop(bridge, factory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("select_deck_card", result.Acted);
+        Assert.False(result.StreamDemoted, "Wrong parameter on select_deck_card must not demote streaming.");
+        Assert.Equal(2, factory.Requests.Count);
+        Assert.True(factory.Requests[1].Stream);
+        var initialPrompt = string.Join("\n", factory.Requests[0].Messages.Select(m => m.Content ?? ""));
+        Assert.True(!initialPrompt.Contains(PlayPrompt.PlanTurnInstruction, StringComparison.Ordinal),
+            "CARD_SELECTION during combat must not inject PlanTurnInstruction (which tells the model to use card_cid/then).");
+        var toolFeedback = factory.Requests[1].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("not card_cid or card_index", toolFeedback);
+        Assert.Equal(1, bridge.ActCalls);
+    }
+
+    public static async Task EventUpgradeCardSelectionRecoversFromCardIdAndStringOptionIndex()
+    {
+        var settings = AgentSettings.CreateDefault();
+        var bridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"CARD_SELECTION","in_combat":false,"available_actions":["select_deck_card"],"selection":{"kind":"deck_upgrade_select","prompt":"Choose a Card to Upgrade","min":1,"max":1,"selected":0,"confirm":false,"cards":[{"i":0,"card_id":"STRIKE_IRONCLAD","line":"Strike | 1E | Deal 6 damage."},{"i":1,"card_id":"STRIKE_IRONCLAD","line":"Strike | 1E | Deal 6 damage."},{"i":2,"card_id":"BASH","line":"Bash | 2E | Deal 8 damage. Apply 2 Vulnerable."}]}}""",
+            AvailableActionsJson = """[{"name":"select_deck_card","requires_index":true}]"""
+        };
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "u1", Name = "act", ArgumentsJson = """{"action":"select_deck_card","card_id":"BASH","reason":"Upgrade Bash"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "u2", Name = "act", ArgumentsJson = """{"action":"select_deck_card","option_index":"STRIKE_IRONCLAD","reason":"Upgrade Strike"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "u3", Name = "act", ArgumentsJson = """{"action":"select_deck_card","option_index":14,"reason":"Upgrade Bash"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "u4", Name = "act", ArgumentsJson = """{"action":"select_deck_card","option_index":2,"reason":"Upgrade Bash"}""" } }
+            }
+        });
+
+        var result = await new AgentLoop(bridge, factory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("select_deck_card", result.Acted);
+        Assert.False(result.StreamDemoted, "Passing card_id or string option_index on upgrade selection must not demote streaming.");
+        Assert.Equal(4, factory.Requests.Count);
+        var u1Feedback = factory.Requests[1].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("0=STRIKE_IRONCLAD, 1=STRIKE_IRONCLAD, 2=BASH", u1Feedback);
+        Assert.Contains("option_index=2", u1Feedback);
+        var u2Feedback = factory.Requests[2].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("matching option_index values: [0, 1]", u2Feedback);
+        var u3Feedback = factory.Requests[3].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("0=STRIKE_IRONCLAD, 1=STRIKE_IRONCLAD, 2=BASH", u3Feedback);
+        Assert.Equal(1, bridge.ActCalls);
+
+        // Single-card selection with a wrong card_id must not silently auto-fill option_index=0.
+        var singleBridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"CARD_SELECTION","in_combat":false,"available_actions":["select_deck_card"],"selection":{"kind":"deck_upgrade_select","prompt":"Choose a Card to Upgrade","min":1,"max":1,"selected":0,"confirm":false,"cards":[{"i":0,"card_id":"STRIKE_IRONCLAD","line":"Strike | 1E | Deal 6 damage."}]}}""",
+            AvailableActionsJson = """[{"name":"select_deck_card","requires_index":true}]"""
+        };
+        var singleFactory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "s1", Name = "act", ArgumentsJson = """{"action":"select_deck_card","card_id":"BASH","reason":"Upgrade Bash"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "s2", Name = "act", ArgumentsJson = """{"action":"select_deck_card","option_index":0,"reason":"Upgrade Strike"}""" } }
+            }
+        });
+        var singleResult = await new AgentLoop(singleBridge, singleFactory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("select_deck_card", singleResult.Acted);
+        Assert.Equal(2, singleFactory.Requests.Count);
+        Assert.Equal(1, singleBridge.ActCalls);
+    }
+
+    public static async Task RestOptionWrongFieldAndDisabledOptionRecoverWithoutDemotion()
+    {
+        var settings = AgentSettings.CreateDefault();
+        var bridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"REST","in_combat":false,"available_actions":["choose_rest_option"],"rest":{"options":[{"i":0,"option_id":"HEAL","line":"Rest: Heal 24 HP.","enabled":true,"requires_target":false,"valid_target_indices":[]},{"i":1,"option_id":"SMITH","line":"Smith: Upgrade a card.","enabled":true,"requires_target":false,"valid_target_indices":[]},{"i":2,"option_id":"DIG","line":"Dig","enabled":false,"requires_target":false,"valid_target_indices":[]}]}}""",
+            AvailableActionsJson = """[{"name":"choose_rest_option","requires_index":true}]"""
+        };
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "r1", Name = "act", ArgumentsJson = """{"action":"choose_rest_option","option_id":"SMITH","reason":"Upgrade a card"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "r2", Name = "act", ArgumentsJson = """{"action":"choose_rest_option","option_index":2,"reason":"Dig"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "r3", Name = "act", ArgumentsJson = """{"action":"choose_rest_option","option_index":1,"reason":"Upgrade a card"}""" } }
+            }
+        });
+
+        var result = await new AgentLoop(bridge, factory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("choose_rest_option", result.Acted);
+        Assert.False(result.StreamDemoted, "Rest option field mistakes must not demote streaming.");
+        Assert.Equal(3, factory.Requests.Count);
+        var r1Feedback = factory.Requests[1].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("0=HEAL, 1=SMITH", r1Feedback);
+        var r2Feedback = factory.Requests[2].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("option_index 2 (DIG) is disabled", r2Feedback);
+        Assert.Equal(1, bridge.ActCalls);
+    }
+
+    public static async Task ShopBuyCardCardCidAndUnaffordableRecoverWithoutDemotion()
+    {
+        var settings = AgentSettings.CreateDefault();
+        var bridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"SHOP","in_combat":false,"available_actions":["close_shop_inventory","buy_card"],"shop":{"open":true,"can_open":false,"can_close":true,"cards":[{"i":0,"card_id":"POMMEL_STRIKE","line":"Pommel Strike | 50g","price":50,"affordable":true},{"i":1,"card_id":"APOTHEOSIS","line":"Apotheosis | 180g","price":180,"affordable":false},{"i":2,"card_id":"SHRUG_IT_OFF","line":"Shrug It Off | 55g","price":55,"affordable":true}]}}""",
+            AvailableActionsJson = """[{"name":"close_shop_inventory","requires_index":false},{"name":"buy_card","requires_index":true}]"""
+        };
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "s1", Name = "act", ArgumentsJson = """{"action":"buy_card","card_cid":2,"reason":"Buy Shrug It Off"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "s2", Name = "act", ArgumentsJson = """{"action":"buy_card","option_index":1,"reason":"Buy Apotheosis"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "s3", Name = "act", ArgumentsJson = """{"action":"buy_card","option_index":2,"reason":"Buy Shrug It Off"}""" } }
+            }
+        });
+
+        var result = await new AgentLoop(bridge, factory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("buy_card", result.Acted);
+        Assert.False(result.StreamDemoted, "Wrong parameter on buy_card must not demote streaming.");
+        Assert.Equal(3, factory.Requests.Count);
+        var s1Feedback = factory.Requests[1].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("not card_cid or card_index", s1Feedback);
+        Assert.Contains("0=POMMEL_STRIKE, 2=SHRUG_IT_OFF", s1Feedback);
+        var s2Feedback = factory.Requests[2].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("option_index 1 (APOTHEOSIS) is not affordable", s2Feedback);
+        Assert.Contains("0=POMMEL_STRIKE, 2=SHRUG_IT_OFF", s2Feedback);
+        Assert.Equal(1, bridge.ActCalls);
+    }
+
+    public static async Task ShopBuyCardWithCardCidDoesNotAutoResolveSingleAffordableCard()
+    {
+        var settings = AgentSettings.CreateDefault();
+        var bridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"SHOP","in_combat":false,"available_actions":["close_shop_inventory","buy_card"],"shop":{"open":true,"can_open":false,"can_close":true,"cards":[{"i":0,"card_id":"POMMEL_STRIKE","line":"Pommel Strike | 50g","price":50,"affordable":true},{"i":1,"card_id":"APOTHEOSIS","line":"Apotheosis | 180g","price":180,"affordable":false}]}}""",
+            AvailableActionsJson = """[{"name":"close_shop_inventory","requires_index":false},{"name":"buy_card","requires_index":true}]"""
+        };
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "u1", Name = "act", ArgumentsJson = """{"action":"buy_card","card_cid":1,"reason":"Buy Apotheosis"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "u2", Name = "act", ArgumentsJson = """{"action":"buy_card","option_index":0,"reason":"Buy Pommel Strike"}""" } }
+            }
+        });
+
+        var result = await new AgentLoop(bridge, factory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("buy_card", result.Acted);
+        Assert.Equal(2, factory.Requests.Count);
+        var u1Feedback = factory.Requests[1].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("not card_cid or card_index", u1Feedback);
+        Assert.Contains("0=POMMEL_STRIKE", u1Feedback);
+        Assert.Equal(1, bridge.ActCalls);
+    }
+
+    public static async Task ShopOpenAndClosedInventoryActionConfusionGuidesRecovery()
+    {
+        var settings = AgentSettings.CreateDefault();
+        var openBridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"SHOP","in_combat":false,"available_actions":["close_shop_inventory","buy_card"],"shop":{"open":true,"can_open":false,"can_close":true,"cards":[{"i":0,"card_id":"POMMEL_STRIKE","line":"Pommel Strike | 50g","price":50,"affordable":true}]}}""",
+            AvailableActionsJson = """[{"name":"close_shop_inventory","requires_index":false},{"name":"buy_card","requires_index":true}]"""
+        };
+        var openFactory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "o1", Name = "act", ArgumentsJson = """{"action":"open_shop_inventory","reason":"Open shop"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "o2", Name = "act", ArgumentsJson = """{"action":"proceed","reason":"Leave shop"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "o3", Name = "act", ArgumentsJson = """{"action":"close_shop_inventory","reason":"Close shop first"}""" } }
+            }
+        });
+
+        var openResult = await new AgentLoop(openBridge, openFactory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("close_shop_inventory", openResult.Acted);
+        Assert.Equal(3, openFactory.Requests.Count);
+        var o1Feedback = openFactory.Requests[1].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("Shop inventory is already open (shop.open=true)", o1Feedback);
+        var o2Feedback = openFactory.Requests[2].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("call close_shop_inventory before proceed", o2Feedback);
+
+        var closedBridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"SHOP","in_combat":false,"available_actions":["open_shop_inventory","proceed"],"shop":{"open":false,"can_open":true,"can_close":false,"cards":[{"i":0,"card_id":"POMMEL_STRIKE","line":"Pommel Strike | 50g","price":50,"affordable":true}]}}""",
+            AvailableActionsJson = """[{"name":"open_shop_inventory","requires_index":false},{"name":"proceed","requires_index":false}]"""
+        };
+        var closedFactory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "c1", Name = "act", ArgumentsJson = """{"action":"buy_card","option_index":0,"reason":"Buy Pommel Strike"}""" } }
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "c2", Name = "act", ArgumentsJson = """{"action":"open_shop_inventory","reason":"Open shop first"}""" } }
+            }
+        });
+
+        var closedResult = await new AgentLoop(closedBridge, closedFactory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("open_shop_inventory", closedResult.Acted);
+        Assert.Equal(2, closedFactory.Requests.Count);
+        var c1Feedback = closedFactory.Requests[1].Messages.Last(m => m.Role == "tool").Content ?? "";
+        Assert.Contains("Shop inventory is closed (shop.open=false); call open_shop_inventory first.", c1Feedback);
+
+        var shopPlaybook = PlayPrompt.PlaybookGuidance("SHOP");
+        Assert.Contains("shop.open = false", shopPlaybook);
+        Assert.Contains("shop.open = true", shopPlaybook);
+        Assert.Contains("option_index", shopPlaybook);
+        Assert.Contains("do not call `open_shop_inventory`", shopPlaybook);
+    }
+
+    public static async Task UniqueTargetAutoFillsForUsePotionAndChooseRestOption()
+    {
+        var settings = AgentSettings.CreateDefault();
+        var potionBridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"COMBAT","in_combat":true,"available_actions":["use_potion","end_turn"],"run":{"potions":[{"i":0,"potion_id":"FIRE_POTION","usable":true,"discard":true,"target":"enemy","targets":[2]}]}}""",
+            AvailableActionsJson = """[{"name":"use_potion","requires_index":true},{"name":"end_turn","requires_index":false}]"""
+        };
+        var potionFactory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "p1", Name = "act", ArgumentsJson = """{"action":"use_potion","option_index":0,"reason":"Throw Fire Potion"}""" } }
+            }
+        });
+        var potionResult = await new AgentLoop(potionBridge, potionFactory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("use_potion", potionResult.Acted);
+        Assert.Equal(1, potionFactory.Requests.Count);
+        Assert.Equal(0, potionBridge.LastActOptionIndex);
+        Assert.Equal(2, potionBridge.LastActTargetIndex);
+
+        var restBridge = new FakeBridge
+        {
+            CompactStateJson = """{"screen":"REST","in_combat":false,"available_actions":["choose_rest_option"],"rest":{"options":[{"i":0,"option_id":"HEAL","enabled":true,"requires_target":false,"valid_target_indices":[]},{"i":1,"option_id":"MEND","enabled":true,"requires_target":true,"valid_target_indices":[1]}]}}""",
+            AvailableActionsJson = """[{"name":"choose_rest_option","requires_index":true}]"""
+        };
+        var restFactory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "r1", Name = "act", ArgumentsJson = """{"action":"choose_rest_option","option_index":1,"reason":"Mend sole ally"}""" } }
+            }
+        });
+        var restResult = await new AgentLoop(restBridge, restFactory, () => settings).PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("choose_rest_option", restResult.Acted);
+        Assert.Equal(1, restFactory.Requests.Count);
+        Assert.Equal(1, restBridge.LastActOptionIndex);
+        Assert.Equal(1, restBridge.LastActTargetIndex);
+
+        // Verify skip_card_selection is wired across predicate, state, executor, autopilot, and playbook.
+        var predicatesSource = AgentSourceFixture.Read("STS2AIAgent/Game/GameStateService.Predicates.cs");
+        var stateSource = AgentSourceFixture.Read("STS2AIAgent/Game/GameStateService.cs");
+        var actionSource = AgentSourceFixture.Read("STS2AIAgent/Game/GameActionService.cs");
+        Assert.Contains("CanSkipCardSelection(", predicatesSource);
+        Assert.Contains("skip_card_selection", stateSource);
+        Assert.Contains("\"skip_card_selection\" => ExecuteSkipCardSelectionAsync()", actionSource);
+        Assert.Contains("skip_card_selection", PlayPrompt.PlaybookGuidance("CARD_SELECTION"));
+        Assert.Equal(AutopilotDecision.None, AutopilotPolicy.Decide(
+            """{"screen":"CARD_SELECTION","in_combat":true,"available_actions":["skip_card_selection"]}""",
+            nonCombatOnlyEnabled: false,
+            playerInstructionQueued: false));
+    }
+
+    public static async Task ResolveRewards_WithoutOptionIndex_NotTreatedAsTruncatedOrAutoPicked()
+    {
+        Assert.False(ActIndexValidator.RequiresIndex("resolve_rewards"));
+        Assert.False(AgentLoop.LooksLikeTruncatedAct("""{"action":"resolve_rewards"}"""));
+
+        const string state = """
+        {
+          "screen": "REWARD",
+          "in_combat": false,
+          "available_actions": ["resolve_rewards"],
+          "reward": {
+            "cards": [{"i":0,"card_id":"BASH"}]
+          }
+        }
+        """;
+        var bridge = new FakeBridge
+        {
+            CompactStateJson = state,
+            AvailableActionsJson = """[{"name":"resolve_rewards","requires_index":false}]""",
+            Screen = "REWARD"
+        };
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[]
+                {
+                    new LlmToolCall { Id = "call_1", Name = "act", ArgumentsJson = """{"action":"resolve_rewards"}""" }
+                }
+            }
+        });
+        var loop = new AgentLoop(bridge, factory, AgentSettings.CreateDefault);
+        var result = await loop.PlayOnceAsync(CancellationToken.None);
+
+        Assert.Equal("resolve_rewards", result.Acted);
+        Assert.Null(bridge.LastActOptionIndex);
+    }
+
+    public static async Task PlayCard_WithWrongCardIdOrOptionIndex_DoesNotAutoFillSinglePlayableCard()
+    {
+        const string state = """
+        {
+          "screen": "COMBAT",
+          "in_combat": true,
+          "available_actions": ["play_card", "end_turn"],
+          "combat": {
+            "hand": [{"i":0,"cid":42,"card_id":"STRIKE","playable":true,"targets":[0]}],
+            "enemies": [{"i":0}]
+          }
+        }
+        """;
+        const string actions = """[{"name":"play_card","requires_index":true}]""";
+
+        foreach (var badArgs in new[]
+                 {
+                     """{"action":"play_card","card_id":"BASH"}""",
+                     """{"action":"play_card","option_index":2}"""
+                 })
+        {
+            var bridge = new FakeBridge
+            {
+                CompactStateJson = state,
+                AvailableActionsJson = actions,
+                Screen = "COMBAT"
+            };
+            var factory = new ScriptedClientFactory(new[]
+            {
+                new LlmCompletion
+                {
+                    ToolCalls = new[]
+                    {
+                        new LlmToolCall { Id = "call_1", Name = "act", ArgumentsJson = badArgs }
+                    }
+                },
+                new LlmCompletion
+                {
+                    ToolCalls = new[]
+                    {
+                        new LlmToolCall { Id = "call_2", Name = "act", ArgumentsJson = """{"action":"play_card","card_index":0,"target_index":0}""" }
+                    }
+                }
+            });
+            var loop = new AgentLoop(bridge, factory, AgentSettings.CreateDefault);
+            var result = await loop.PlayOnceAsync(CancellationToken.None);
+
+            Assert.Equal("play_card", result.Acted);
+            Assert.Equal(2, factory.Requests.Count);
+            Assert.Equal(0, bridge.LastActCardIndex);
+            Assert.Equal(0, bridge.LastActTargetIndex);
+        }
+    }
+
+    public static void ActIndexValidator_RawStateFallback_ValidatesHandAndPotions()
+    {
+        const string rawState = """
+        {
+          "combat": {
+            "hand": [
+              {"index": 1, "combat_card_id": 77, "valid_target_indices": [2]}
+            ]
+          },
+          "run": {
+            "potions": [
+              {"index": 0, "potion_id": "FIRE_POTION", "can_use": true, "can_discard": false, "valid_target_indices": [2]},
+              {"index": 1, "potion_id": "BLOCK_POTION", "can_use": false, "can_discard": true, "valid_target_indices": []}
+            ]
+          }
+        }
+        """;
+        const string actions = """[{"name":"play_card","requires_index":true},{"name":"use_potion","requires_index":true},{"name":"discard_potion","requires_index":true}]""";
+
+        Assert.Null(ActIndexValidator.ResolveCardCid(77, rawState, out var resolved));
+        Assert.Equal(1, resolved);
+        Assert.Equal(2, ActIndexValidator.ResolveUniqueTarget(1, rawState));
+        Assert.Null(ActIndexValidator.Validate("play_card", 1, 2, null, actions, rawState));
+        Assert.NotNull(ActIndexValidator.Validate("play_card", 1, 0, null, actions, rawState));
+
+        Assert.Equal(2, ActIndexValidator.ResolveUniqueTarget("use_potion", 0, rawState));
+        Assert.Null(ActIndexValidator.Validate("use_potion", null, 2, 0, actions, rawState));
+        Assert.NotNull(ActIndexValidator.Validate("use_potion", null, 0, 0, actions, rawState));
+        Assert.NotNull(ActIndexValidator.Validate("use_potion", null, null, 1, actions, rawState));
+
+        Assert.NotNull(ActIndexValidator.Validate("discard_potion", null, null, 0, actions, rawState));
+        Assert.Null(ActIndexValidator.Validate("discard_potion", null, null, 1, actions, rawState));
+    }
+
     public static async Task ReasoningDeltaReachesTheTurnCallback()
     {
         var factory = new ScriptedClientFactory(new[]
@@ -2094,6 +2730,12 @@ internal static class AgentLoopTests
         public int CaptureCalls { get; private set; }
 
         public string? LastAction { get; private set; }
+
+        public int? LastActCardIndex { get; private set; }
+
+        public int? LastActOptionIndex { get; private set; }
+
+        public int? LastActTargetIndex { get; private set; }
 
         public int? LastX { get; private set; }
 
@@ -2176,6 +2818,9 @@ internal static class AgentLoopTests
             validateState?.Invoke(AtDispatchStateJson ?? CompactStateJson);
             ActCalls++;
             LastAction = action;
+            LastActCardIndex = cardIndex;
+            LastActOptionIndex = optionIndex;
+            LastActTargetIndex = targetIndex;
             LastX = x;
             LastY = y;
             LastTool = tool;

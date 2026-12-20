@@ -18,6 +18,7 @@ internal sealed partial class NativeMcpServer
         var plan = TurnPlanPolicy.Parse(arguments.GetRawText());
         var results = new List<JsonElement> { DeserializeOrEmpty(firstResult) };
         var stop = PlanResultStop(results[0]);
+        string? stopDetail = null;
         if (stop == null && ReadString(DeserializeOrEmpty(planState), "screen") != "COMBAT")
             stop = TurnPlanStopReasons.IllegalAction;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -43,7 +44,7 @@ internal sealed partial class NativeMcpServer
                     break;
                 }
                 var resolved = TurnPlanPolicy.Resolve(step, current, requireCid: true);
-                if (!resolved.Ok) { stop = resolved.StopReason; break; }
+                if (!resolved.Ok) { stop = resolved.StopReason; stopDetail = resolved.Detail; break; }
                 dispatching = true;
                 var (result, _) = await ActOnceAsync(resolved.Action, resolved.CardIndex, step.CardCid is { } cid && cid <= int.MaxValue ? (int)cid : null,
                     resolved.TargetIndex, resolved.OptionIndex, null, null, null, null, step.Reason,
@@ -84,6 +85,7 @@ internal sealed partial class NativeMcpServer
             steps = slimSteps,
             executed = results.Count,
             stop_reason = stop ?? TurnPlanStopReasons.Completed,
+            stop_detail = stopDetail,
             warnings = plan.Warnings
         });
         if (finalState is { } fs)

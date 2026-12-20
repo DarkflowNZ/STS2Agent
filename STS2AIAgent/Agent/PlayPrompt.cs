@@ -39,21 +39,20 @@ If the screen is UNKNOWN, say so and ask the player to wait or retry rather than
     /// models did: a read round is a whole second request for a state the prompt already carried.
     /// </summary>
     public const string ActNowInstruction =
-        "The compact state above is fresh and includes available_actions. Do not call get_game_state; use advertised metadata tools only for a decision-critical missing mechanic, otherwise call act now with the next legal action and a one-sentence reason. Vision is optional and never required.";
+        "State above is fresh with available_actions. Call act now with the next legal action and a one-sentence reason (use metadata tools only for a decision-critical missing mechanic).";
 
     /// <summary>
     /// Appended to <see cref="ActNowInstruction"/> on a combat frame while whole-turn plans are on:
     /// one request can carry the whole turn instead of one request per card.
     /// </summary>
     public const string PlanTurnInstruction =
-        "In combat, plan known steps in this one call: the first action in act's own fields, up to nine follow-ups in `then` (cards by card_cid). Use combat.threat and hand[].vs for the numbers. "
-        + "Example shape: {\"action\":\"play_card\",\"card_cid\":12,\"target_index\":0,\"reason\":\"...\",\"then\":[{\"action\":\"play_card\",\"card_cid\":7},{\"action\":\"end_turn\"}]}. "
-        + "Stop the plan before a step depending on an unknown draw or choice; each follow-up is checked against fresh state.";
+        "In combat, plan known steps in one call via `then` (up to 9 follow-ups; `card_cid` from hand[].cid, `target_index` from enemies[].i). Use combat.threat and hand[].vs. Stop before an unknown draw or choice. "
+        + "Example: {\"action\":\"play_card\",\"card_cid\":12,\"target_index\":0,\"reason\":\"...\",\"then\":[{\"action\":\"play_card\",\"card_cid\":7},{\"action\":\"end_turn\"}]}.";
 
     public const string JsonActFallback = """
 If you cannot call tools, reply with a single JSON object and nothing else:
-{"action":"<name from available_actions>","card_index":0,"target_index":0,"option_index":0,"x":0,"y":0,"tool":"big","reason":"<one short sentence saying why>"}
-Omit unused parameters; keep "reason" -- it is shown to the player. Do not wrap the JSON in markdown.
+{"action":"<name from available_actions>","card_cid":12,"target_index":0,"option_index":0,"x":0,"y":0,"tool":"big","reason":"<one short sentence saying why>"}
+For play_card, pass card_cid from combat.hand[].cid (and target_index from enemies[].i when required). For all other indexed actions (including select_deck_card, buy_card, choose_reward_card, use_potion, choose_rest_option, map/reward/shop/event), pass integer option_index from the corresponding list's i. Omit unused parameters; keep "reason" -- it is shown to the player. Do not wrap the JSON in markdown.
 """;
 
     /// <summary>
@@ -134,20 +133,16 @@ Omit unused parameters; keep "reason" -- it is shown to the player. Do not wrap 
     {
         var builder = new StringBuilder();
         builder.AppendLine("Play Slay the Spire 2 under the same play contract as the STS2 MCP player skill.");
-        builder.AppendLine();
         builder.AppendLine("In-game tools: get_game_data_item, get_game_data_items, get_relevant_game_data, wait_until_actionable, act.");
-        builder.AppendLine("Use compact state and tools; screenshots are optional.");
         // The card-value note used to ride inside every combat frame (PromptStateDiet now drops it
-        // there); here it is paid once per request. The old "previews include Strength" line said the
-        // first half of it again.
+        // there); here it is paid once per request.
         builder.AppendLine(PromptStateDiet.CardValueNote + " Check upgrade.status before cost/vars; unavailable is not maxed. Never guess.");
         builder.AppendLine();
         builder.AppendLine(PlayContract.Trim());
         builder.AppendLine();
         // The playbooks are not carried here: this prompt is re-sent on every play step, and the
-        // caller injects the current screen's section (PlaybookGuidance) right behind this message.
-        builder.AppendLine("The playbook section for the current screen follows.");
-        builder.Append("Call act once per step with a one-sentence reason; then may include known combat follow-ups when offered. Live state decides legality.");
+        // caller injects the current screen's section (PlaybookGuidance) right behind the static prefix.
+        builder.Append("The playbook section for the current screen follows. Call act once per step with a one-sentence reason; live state decides legality.");
         // AppendLine uses the host newline; the prompt must not vary by build platform.
         return builder.ToString().ReplaceLineEndings("\n");
     }

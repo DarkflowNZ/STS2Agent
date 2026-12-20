@@ -161,6 +161,18 @@ internal sealed class GameBridge : IGameBridge
     {
         return GameThread.InvokeAsync(() =>
         {
+            if (string.IsNullOrWhiteSpace(collection) && !string.IsNullOrWhiteSpace(itemId))
+            {
+                foreach (var candidate in GameDataFilter.KnownCollections)
+                {
+                    if (TryExportCollection(candidate, out var candidateElement, out _) &&
+                        GameDataFilter.FindItem(candidateElement, itemId) is { } found)
+                    {
+                        return JsonSerializer.Serialize(found, JsonOptions);
+                    }
+                }
+            }
+
             if (!TryExportCollection(collection, out var element, out var error))
             {
                 return error;

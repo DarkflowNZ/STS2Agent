@@ -104,6 +104,7 @@ internal static class PlayerLabels
             "open_chest" => "开宝箱",
             "choose_treasure_relic" => "选择宝箱遗物",
             "select_deck_card" => "选择牌",
+            "skip_card_selection" => "跳过选牌",
             "confirm_selection" => "确认选择",
             "close_cards_view" => "关闭看牌",
             "confirm_modal" => "确认弹窗",

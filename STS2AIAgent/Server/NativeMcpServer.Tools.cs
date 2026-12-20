@@ -272,6 +272,7 @@ internal sealed partial class NativeMcpServer
         var cardCid = ReadInt(arguments, "card_cid");
         var targetIndex = ReadInt(arguments, "target_index");
         var optionIndex = ReadInt(arguments, "option_index");
+        var wrongCardId = ActIndexValidator.ReadWrongCardIdentifier(arguments, optionIndex, cardCid, cardIndex);
         var x = ReadInt(arguments, "x");
         var y = ReadInt(arguments, "y");
         var tool = ReadString(arguments, "tool");
@@ -286,7 +287,7 @@ internal sealed partial class NativeMcpServer
             && thenElement.ValueKind == JsonValueKind.Array
             && thenElement.GetArrayLength() > 0;
         var (result, planState) = await ActOnceAsync(action, cardIndex, cardCid, targetIndex, optionIndex, x, y, tool, mode, reason, rawState, cancellationToken,
-            settle: !hasPlanSteps);
+            settle: !hasPlanSteps, wrongCardId: wrongCardId);
         // The rest of a whole-turn plan (W3/W10): same rules as the in-game loop, step results
         // appended under `plan`; nothing is retried and a non-completed step ends it.
         var finalResult = planState == null ? result : await AppendPlanAsync(arguments, result, planState, rawState, cancellationToken);
@@ -299,7 +300,7 @@ internal sealed partial class NativeMcpServer
     /// </summary>
     private async Task<(string Result, string? PlanState)> ActOnceAsync(
         string action, int? cardIndex, int? cardCid, int? targetIndex, int? optionIndex, int? x, int? y,
-        string? tool, string? mode, string? reason, bool rawState, CancellationToken cancellationToken, bool settle = false)
+        string? tool, string? mode, string? reason, bool rawState, CancellationToken cancellationToken, bool settle = false, string? wrongCardId = null)
     {
         // One state read for the legality check and for the validator: the descriptors and the
         // state's own available_actions come from the same walk, and now from the same frame, so a
@@ -311,12 +312,13 @@ internal sealed partial class NativeMcpServer
         var legal = ReadActionNames(state);
         if (!legal.Contains(action, StringComparer.OrdinalIgnoreCase))
         {
+            var message = ActIndexValidator.DescribeIllegalAction(action, state.GetRawText(), legal);
             return (JsonSerializer.Serialize(new
             {
                 error = AgentErrorEnvelope.ToPayload(new ApiException(
                     409,
                     "invalid_action",
-                    "Action is not in available_actions.",
+                    message,
                     new { action, available_actions = legal })),
                 action,
                 available_actions = legal
@@ -324,9 +326,26 @@ internal sealed partial class NativeMcpServer
         }
 
         // A card named by its per-combat id wins over a position: positions shift as cards leave.
-        if (action == "play_card" && cardCid is { } cid)
+        if (action == "play_card" && cardCid != null)
         {
-            cardIndex = cid >= 0 ? TurnPlanPolicy.FindCardIndex(state.GetRawText(), (uint)cid) ?? -1 : -1;
+            var cidError = ActIndexValidator.ResolveCardCid(cardCid, state.GetRawText(), out var resolvedCardIndex);
+            if (cidError != null)
+            {
+                return (JsonSerializer.Serialize(new
+                {
+                    error = AgentErrorEnvelope.ToPayload(cidError.ToApiException(action, legal)),
+                    action,
+                    card_cid = cardCid,
+                    card_index = cardIndex,
+                    target_index = targetIndex,
+                    option_index = optionIndex,
+                    x,
+                    y,
+                    tool
+                }, JsonOptions), null);
+            }
+
+            cardIndex = resolvedCardIndex;
         }
 
         var indexError = ActIndexValidator.Validate(
@@ -335,7 +354,9 @@ internal sealed partial class NativeMcpServer
             targetIndex,
             optionIndex,
             descriptors.GetRawText(),
-            state.GetRawText());
+            state.GetRawText(),
+            cardCid,
+            wrongCardId);
         if (indexError != null)
         {
             // The same error object the HTTP boundary sends, plus the echo this surface has always
@@ -344,6 +365,7 @@ internal sealed partial class NativeMcpServer
             {
                 error = AgentErrorEnvelope.ToPayload(indexError.ToApiException(action, legal)),
                 action,
+                card_cid = cardCid,
                 card_index = cardIndex,
                 target_index = targetIndex,
                 option_index = optionIndex,

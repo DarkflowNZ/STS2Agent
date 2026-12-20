@@ -13,7 +13,7 @@ internal static class GameOverContractTests
             AgentSourceFixture.ReadActionService());
         var stateSource = AgentSourceFixture.WithoutWhitespace(
             AgentSourceFixture.ReadStateService());
-        var promptSource = AgentSourceFixture.Read("skills/sts2-mcp-player/SKILL.md");
+        var promptSource = AgentSourceFixture.Read("skills/sts2-mcp-player/references/screen-playbooks.md");
 
         Assert.Contains(
             "\"continue_game_over\"=>ExecuteContinueGameOverAsync()",

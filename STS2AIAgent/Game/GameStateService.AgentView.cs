@@ -452,6 +452,7 @@ internal static partial class GameStateService
             max = selection.max_select,
             selected = selection.selected_count,
             confirm = selection.can_confirm,
+            can_skip = selection.can_skip,
             cards = selection.cards.Select(card => BuildAgentChoiceCardPayload(card.index, card.card_id, card.name, card.upgraded, card.energy_cost, card.star_cost, card.costs_x, card.star_costs_x, GetPreferredCardRulesText(card.rules_text, card.resolved_rules_text), glossaryTerms, card.selected, card.upgrade, card.card_type, card.rarity)).ToArray()
         };
     }
@@ -471,6 +472,7 @@ internal static partial class GameStateService
         return new
         {
             pending_card_choice = reward.pending_card_choice,
+            card_skipped = reward.card_skipped,
             can_proceed = reward.can_proceed,
             rewards = reward.rewards.Select(option => new
             {

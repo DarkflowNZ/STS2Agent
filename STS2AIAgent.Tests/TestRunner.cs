@@ -470,6 +470,20 @@ internal static class TestRunner
         yield return ("ActIndex.Structured", () => Task.Run(ActIndexValidatorTests.StructuredIndexRejections));
         yield return ("ActIndex.Unsettled", () => Task.Run(ActIndexValidatorTests.DetectsUnsettledActResults));
         yield return ("ActIndex.UnsettledNonObject", () => Task.Run(ActIndexValidatorTests.NonObjectActResultReadsAsSettled));
+        yield return ("ActIndex.CardCidResolution", () => Task.Run(ActIndexValidatorTests.CardCidResolutionAndSwapHints));
+        yield return ("ActIndex.PotionSelectionAndRestOptions", () => Task.Run(ActIndexValidatorTests.PotionCardSelectionAndRestOptionHints));
+        yield return ("ActIndex.PotionAndClaimRewardValidation", () => Task.Run(ActIndexValidatorTests.PotionAndClaimRewardValidationAndUniqueTarget));
+        yield return ("AgentLoop.ReplyJsonOmitsPlanTurn", AgentLoopTests.ReplyJsonOmitsPlanTurnInstruction);
+        yield return ("AgentLoop.CombatCardSelectionRecovery", AgentLoopTests.CombatCardSelectionOmitsPlanTurnAndRecoversFromCardCid);
+        yield return ("AgentLoop.EventUpgradeCardSelectionRecovery", AgentLoopTests.EventUpgradeCardSelectionRecoversFromCardIdAndStringOptionIndex);
+        yield return ("AgentLoop.RestOptionRecovery", AgentLoopTests.RestOptionWrongFieldAndDisabledOptionRecoverWithoutDemotion);
+        yield return ("AgentLoop.ShopBuyCardRecovery", AgentLoopTests.ShopBuyCardCardCidAndUnaffordableRecoverWithoutDemotion);
+        yield return ("AgentLoop.ShopBuyCardNoUniqueOverride", AgentLoopTests.ShopBuyCardWithCardCidDoesNotAutoResolveSingleAffordableCard);
+        yield return ("AgentLoop.ShopOpenClosedConfusionRecovery", AgentLoopTests.ShopOpenAndClosedInventoryActionConfusionGuidesRecovery);
+        yield return ("AgentLoop.UniqueTargetAutoFill", AgentLoopTests.UniqueTargetAutoFillsForUsePotionAndChooseRestOption);
+        yield return ("AgentLoop.ResolveRewardsNoIndex", AgentLoopTests.ResolveRewards_WithoutOptionIndex_NotTreatedAsTruncatedOrAutoPicked);
+        yield return ("AgentLoop.PlayCardNoAutoFillMalformed", AgentLoopTests.PlayCard_WithWrongCardIdOrOptionIndex_DoesNotAutoFillSinglePlayableCard);
+        yield return ("ActIndex.RawStateFallback", () => Task.Run(AgentLoopTests.ActIndexValidator_RawStateFallback_ValidatesHandAndPotions));
         yield return ("Reflection.PrivateBaseField", () => Task.Run(ReflectionMemberAccessorTests.ReadsPrivateBaseFieldFromDerivedInstance));
         yield return ("Reflection.PrivateBaseProperty", () => Task.Run(ReflectionMemberAccessorTests.ReadsPrivateBasePropertyFromDerivedInstance));
         yield return ("Reflection.DerivedPrecedence", () => Task.Run(ReflectionMemberAccessorTests.PrefersDerivedMemberWithSameName));
@@ -1175,5 +1189,9 @@ internal static class TestRunner
         yield return ("Phase4Ux.StaticPrefixAndDwellLoop", Phase4ExperienceUxTests.PlayerPreferencesInjectIntoStaticPrefixAndSpectatorDwellIsBounded);
         yield return ("Phase4Ux.SpectatorDwellIntercept", Phase4ExperienceUxTests.SpectatorDwellInterceptCancelsBeforeDispatch);
         yield return ("Phase4Ux.TurnPlanTailAutoEndTurn", Phase4ExperienceUxTests.TurnPlanTailAutoEndsTurnOnlyWhenSafeAndNoMovesLeft);
+        foreach (var test in TextToolCallParserTests.All())
+        {
+            yield return test;
+        }
     }
 }

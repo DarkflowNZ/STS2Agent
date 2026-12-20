@@ -645,14 +645,14 @@ internal sealed class OpenAiCompatibleClient : ILlmClient, IStreamingToolProbe, 
             ? finishElement.GetString()
             : null;
         var usage = ReadUsage(root);
-        return new LlmCompletion
+        return TextToolCallParser.Apply(new LlmCompletion
         {
             Content = content,
             Reasoning = reasoning,
             ToolCalls = toolCalls,
             FinishReason = finishReason,
             Usage = usage
-        };
+        });
     }
 
     internal static object ToToolDto(LlmTool tool)

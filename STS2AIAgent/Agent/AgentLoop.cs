@@ -525,7 +525,13 @@ internal sealed partial class AgentLoop
                 var messagesBeforeToolCalls = messages.Count;
                 var retryStreamedAct = false;
                 var readThisRound = false;
-                messages.Add(LlmMessage.Assistant(completion.Content, completion.ToolCalls, completion.Reasoning));
+                var replyJsonMode = channel == ActChannel.ReplyJson;
+                void AppendToolResult(LlmToolCall call, string resultJson) => messages.Add(replyJsonMode
+                    ? LlmMessage.User($"Tool result ({call.Name}):\n" + resultJson)
+                    : LlmMessage.Tool(call.Id, resultJson));
+                messages.Add(replyJsonMode
+                    ? LlmMessage.Assistant(completion.Content ?? string.Join("\n", completion.ToolCalls.Select(c => $"{c.Name}({c.ArgumentsJson})")), null, completion.Reasoning)
+                    : LlmMessage.Assistant(completion.Content, completion.ToolCalls, completion.Reasoning));
                 foreach (var call in completion.ToolCalls)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -533,18 +539,18 @@ internal sealed partial class AgentLoop
                     {
                         if (!allowAct)
                         {
-                            messages.Add(LlmMessage.Tool(call.Id, """{"error":"act is disabled in chat mode"}"""));
+                            AppendToolResult(call, """{"error":"act is disabled in chat mode"}""");
                             continue;
                         }
 
                         if (acted != null)
                         {
-                            messages.Add(LlmMessage.Tool(call.Id, """{"error":"only one act is allowed per decision"}"""));
+                            AppendToolResult(call, """{"error":"only one act is allowed per decision"}""");
                             continue;
                         }
 
                         var actOutcome = await RunActAsync(call.ArgumentsJson);
-                        messages.Add(LlmMessage.Tool(call.Id, actOutcome.ResultJson));
+                        AppendToolResult(call, actOutcome.ResultJson);
                         if (actOutcome.Error == null)
                         {
                             if (stopAfterAct)
@@ -555,7 +561,8 @@ internal sealed partial class AgentLoop
                             }
                         }
                         else if (channel == ActChannel.StreamedTools &&
-                            IsMissingIndexError(actOutcome.Error))
+                            IsMissingIndexError(actOutcome.Error) &&
+                            LooksLikeTruncatedTargetAct(call.ArgumentsJson))
                         {
                             // A stream can also stop right after card_index, leaving the target out.
                             // That only surfaces at validation, so use the rejection itself as the
@@ -569,7 +576,7 @@ internal sealed partial class AgentLoop
 
                     readThisRound = true;
                     var toolJson = await ExecuteReadToolAsync(call.Name, call.ArgumentsJson, cancellationToken, checkState);
-                    messages.Add(LlmMessage.Tool(call.Id, toolJson));
+                    AppendToolResult(call, toolJson);
                 }
 
                 if (readThisRound)
@@ -808,9 +815,10 @@ internal sealed partial class AgentLoop
             var legal = ReadActionNames(state);
             if (!legal.Contains(action, StringComparer.OrdinalIgnoreCase))
             {
+                var message = ActIndexValidator.DescribeIllegalAction(action, compactJson, legal);
                 var json = JsonSerializer.Serialize(new
                 {
-                    error = "Action is not in available_actions.",
+                    error = message,
                     action,
                     available_actions = legal
                 }, JsonOptions);
@@ -818,27 +826,39 @@ internal sealed partial class AgentLoop
             }
 
             var cardIndex = ReadInt(args, "card_index");
-            // A card named by its per-combat id wins over a position (W3): positions shift as cards leave.
-            if (ReadInt(args, "card_cid") is >= 0 and var cid)
-            {
-                cardIndex = TurnPlanPolicy.FindCardIndex(compactJson, (uint)cid) ?? -1;
-            }
-
+            var cardCid = ReadInt(args, "card_cid");
             var targetIndex = ReadInt(args, "target_index");
             var optionIndex = ReadInt(args, "option_index");
-            // An index left out when only one choice exists is filled in, not re-asked (W7).
-            if (action == "play_card")
-            {
-                cardIndex ??= ActIndexValidator.ResolveUniqueIndex(action, compactJson);
-                if (cardIndex is int chosenCard) targetIndex ??= ActIndexValidator.ResolveUniqueTarget(chosenCard, compactJson);
-            }
-            else if (ActIndexValidator.RequiresIndex(action))
-            {
-                optionIndex ??= ActIndexValidator.ResolveUniqueIndex(action, compactJson);
-            }
+            var wrongCardId = ActIndexValidator.ReadWrongCardIdentifier(args.RootElement, optionIndex, cardCid, cardIndex);
             var x = ReadInt(args, "x");
             var y = ReadInt(args, "y");
             var tool = ReadString(args, "tool");
+            // A card named by its per-combat id wins over a position (W3): positions shift as cards leave.
+            if (action == "play_card" && cardCid != null)
+            {
+                var cidError = ActIndexValidator.ResolveCardCid(cardCid, compactJson, out var resolvedCardIndex);
+                if (cidError != null)
+                {
+                    return (null, SerializeIndexError(cidError, action, legal, cardCid, cardIndex, targetIndex, optionIndex, x, y, tool), null, false, cidError.Message);
+                }
+
+                cardIndex = resolvedCardIndex;
+            }
+            // An index left out when only one choice exists is filled in, not re-asked (W7).
+            if (action == "play_card")
+            {
+                if (cardIndex == null && cardCid == null && wrongCardId == null && optionIndex == null)
+                {
+                    cardIndex = ActIndexValidator.ResolveUniqueIndex(action, compactJson);
+                }
+
+                if (cardIndex is int chosenCard) targetIndex ??= ActIndexValidator.ResolveUniqueTarget(chosenCard, compactJson);
+            }
+            else if (ActIndexValidator.RequiresIndex(action) && cardCid == null && cardIndex == null && wrongCardId == null)
+            {
+                optionIndex ??= ActIndexValidator.ResolveUniqueIndex(action, compactJson);
+                if (optionIndex is int chosenOption) targetIndex ??= ActIndexValidator.ResolveUniqueTarget(action, chosenOption, compactJson);
+            }
             // The tool schema is shared with the MCP surface, so this one is honored here too rather
             // than advertised and ignored.
             var rawState = ReadBool(args, "raw_state");
@@ -850,23 +870,14 @@ internal sealed partial class AgentLoop
                 targetIndex,
                 optionIndex,
                 actionsJson,
-                compactJson);
+                compactJson,
+                cardCid,
+                wrongCardId);
             if (indexError != null)
             {
                 // The rejection carries the offending field, what was submitted, and the indices the
                 // payload actually offers; the envelope and the echo around it are unchanged.
-                var json = JsonSerializer.Serialize(new
-                {
-                    error = AgentErrorEnvelope.ToPayload(indexError.ToApiException(action, legal)),
-                    action,
-                    card_index = cardIndex,
-                    target_index = targetIndex,
-                    option_index = optionIndex,
-                    x,
-                    y,
-                    tool
-                }, JsonOptions);
-                return (null, json, null, false, indexError.Message);
+                return (null, SerializeIndexError(indexError, action, legal, cardCid, cardIndex, targetIndex, optionIndex, x, y, tool), null, false, indexError.Message);
             }
 
             ValidateSandpitDispatch(compactJson, action, cardIndex, requireSandpitEscape);

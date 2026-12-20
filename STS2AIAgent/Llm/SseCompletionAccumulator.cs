@@ -168,7 +168,7 @@ internal sealed class SseCompletionAccumulator
     /// <summary>The completion this stream described, in the same shape a non-streamed body produces.</summary>
     public LlmCompletion Build()
     {
-        return new LlmCompletion
+        return TextToolCallParser.Apply(new LlmCompletion
         {
             Content = _content.Length == 0 ? null : _content.ToString(),
             Reasoning = _reasoning.Length == 0 ? null : _reasoning.ToString(),
@@ -182,7 +182,7 @@ internal sealed class SseCompletionAccumulator
             }).Where(call => !string.IsNullOrWhiteSpace(call.Name)).ToArray(),
             FinishReason = _finishReason,
             Usage = _usage
-        };
+        });
     }
 
     private static void AccumulateDelta(

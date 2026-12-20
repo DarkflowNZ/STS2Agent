@@ -293,6 +293,15 @@ class Sts2ActionMethods:
             },
         )
 
+    def skip_card_selection(self) -> dict[str, Any]:
+        return self.execute_action(
+            "skip_card_selection",
+            client_context={
+                "source": "mcp",
+                "tool_name": "skip_card_selection",
+            },
+        )
+
     def confirm_selection(self) -> dict[str, Any]:
         return self.execute_action(
             "confirm_selection",

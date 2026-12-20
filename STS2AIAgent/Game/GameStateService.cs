@@ -502,6 +502,7 @@ internal static partial class GameStateService
                 requires_index = true
             });
         }
+        if (CanSkipCardSelection(currentScreen)) descriptors.Add(new ActionDescriptor { name = "skip_card_selection" });
 
         if (CanCloseCardsView(currentScreen))
         {
@@ -1379,7 +1380,6 @@ internal static partial class GameStateService
 
         return mapScreen.IsVisibleInTree() && mapScreen.IsOpen;
     }
-
     private static IReadOnlyCollection<ulong> GetConnectedPlayerIds(RunState? runState)
     {
         if (runState == null)

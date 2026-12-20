@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from .action_results import project_agent_state
+from .action_results import INDEX_PATHS_BY_ACTION, project_agent_state
 from .client import Sts2ApiError, Sts2Client
 from .turn_plan import parse, resolve, diverged, find_card_index
 
@@ -49,6 +49,45 @@ def _settled_state(client: Sts2Client, deadline: float) -> tuple[dict[str, Any],
         time.sleep(0.1)
 
 
+def _hand_identifiers(state: Any) -> tuple[list[int], list[int]]:
+    if not isinstance(state, dict):
+        return [], []
+    combat = state.get("combat")
+    hand = combat.get("hand") if isinstance(combat, dict) else None
+    if not isinstance(hand, list):
+        return [], []
+    indices: list[int] = []
+    cids: list[int] = []
+    for card in hand:
+        if not isinstance(card, dict):
+            continue
+        idx = card.get("i", card.get("index"))
+        if isinstance(idx, int) and not isinstance(idx, bool):
+            indices.append(idx)
+        cid = card.get("cid")
+        if isinstance(cid, int) and not isinstance(cid, bool):
+            cids.append(cid)
+    return sorted(set(indices)), sorted(set(cids))
+
+
+def _option_indices(state: Any, path: str) -> list[int]:
+    current: Any = state
+    for segment in path.split("."):
+        if not isinstance(current, dict):
+            return []
+        current = current.get(segment)
+    if not isinstance(current, list):
+        return []
+    indices: list[int] = []
+    for item in current:
+        if not isinstance(item, dict):
+            continue
+        idx = item.get("i", item.get("index"))
+        if isinstance(idx, int) and not isinstance(idx, bool):
+            indices.append(idx)
+    return sorted(set(indices))
+
+
 def execute_plan_act(
     client: Sts2Client, profile: str, action: str, *,
     card_index: int | None = None, target_index: int | None = None,
@@ -72,13 +111,61 @@ def execute_plan_act(
     # against its live hand inside the one-action lease. A position resolved here would be one more
     # read that can go stale before the request lands, which is the race this field closes.
     play_card = action == "play_card"
+    wrong_index_field = (
+        not play_card
+        and option_index is None
+        and (card_cid is not None or card_index is not None)
+        and action in INDEX_PATHS_BY_ACTION
+    )
     baseline = None
-    if card_cid is not None or then:
+    if card_cid is not None or then or wrong_index_field:
         baseline = project_agent_state(client.get_state())
+    if wrong_index_field:
+        valid_field = INDEX_PATHS_BY_ACTION[action]
+        valid_indices = _option_indices(baseline, valid_field)
+        valid_text = f" (valid option_index values: {valid_indices})" if valid_indices else ""
+        return {
+            "error": {
+                "code": "invalid_request",
+                "message": (
+                    f"option_index must come from the latest {valid_field}{valid_text}; "
+                    f"{action} uses option_index, not card_cid or card_index."
+                ),
+                "details": {
+                    "action": action,
+                    "field": "option_index",
+                    "submitted": None,
+                    "valid_field": valid_field,
+                    "valid_indices": valid_indices,
+                },
+                "retryable": False,
+            }
+        }
     if play_card and card_cid is not None:
         card_index = find_card_index(baseline, card_cid)
         if card_index is None:
-            return {"error": {"code": "invalid_target", "message": "card_cid is not in the current hand", "retryable": False}}
+            valid_indices, valid_cids = _hand_identifiers(baseline)
+            if card_cid in valid_indices:
+                hint = (
+                    f"it matches hand index i={card_cid}; pass card_index={card_cid} "
+                    f"or use card_cid from combat.hand[].cid: {valid_cids}"
+                )
+            else:
+                hint = f"valid card_cid values: {valid_cids}"
+            return {
+                "error": {
+                    "code": "invalid_target",
+                    "message": f"card_cid {card_cid} is not in the latest combat.hand[].cid ({hint}).",
+                    "details": {
+                        "action": "play_card",
+                        "field": "card_cid",
+                        "submitted": card_cid,
+                        "valid_field": "combat.hand[].cid",
+                        "valid_indices": valid_cids,
+                    },
+                    "retryable": False,
+                }
+            }
     result = client.execute_action(
         action, card_index=card_index, target_index=target_index, option_index=option_index,
         x=x, y=y, tool=tool, raw_state=raw_state, client_context=context,

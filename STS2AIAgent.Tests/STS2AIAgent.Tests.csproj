@@ -104,6 +104,7 @@
     <Compile Include="..\STS2AIAgent\Agent\ContextCompaction.cs" Link="Agent\ContextCompaction.cs" />
     <Compile Include="..\STS2AIAgent\Agent\AgentTools.cs" Link="Agent\AgentTools.cs" />
     <Compile Include="..\STS2AIAgent\Agent\ActIndexValidator.cs" Link="Agent\ActIndexValidator.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\ActIndexValidator.Rules.cs" Link="Agent\ActIndexValidator.Rules.cs" />
     <Compile Include="..\STS2AIAgent\Agent\ActJsonParser.cs" Link="Agent\ActJsonParser.cs" />
    <Compile Include="..\STS2AIAgent\Agent\PlayIntent.cs" Link="Agent\PlayIntent.cs" />
     <Compile Include="..\STS2AIAgent\Localization\Loc.cs" Link="Localization\Loc.cs" />

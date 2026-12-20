@@ -574,9 +574,21 @@ internal static partial class GameActionService
 
             var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
 
-            // Screen changed entirely (e.g. combat started from event)
+            // Screen changed entirely (e.g. combat or card-selection upgrade/transform/remove started
+            // from event). Wait until a card selection screen has actually populated its selectable
+            // cards so callers do not receive an empty mid-transition frame.
             if (currentScreen is not NEventRoom)
             {
+                if (currentScreen is NCardGridSelectionScreen or NChooseACardSelectionScreen)
+                {
+                    if (GameStateService.CanSelectDeckCard(currentScreen) || GameStateService.CanConfirmSelection(currentScreen))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
                 return true;
             }
 
@@ -889,36 +901,61 @@ internal static partial class GameActionService
         }
         else
         {
+            // Other rest options (e.g. CLONE, DIG, HATCH, RESTORE) can also open a follow-up screen
+            // that keeps chooseTask pending until resolved. Watch both chooseTask and leaving the
+            // rest site so no sub-screen option stalls for 10s.
             var chooseTimeout = TimeSpan.FromSeconds(10);
-            var completedChooseTask = await WaitForGameTaskAsync(chooseTask, chooseTimeout);
-            var chooseOutcome = ClassifyGameTaskWait(chooseTask, completedChooseTask == null);
-            if (chooseOutcome == GameTaskWaitOutcome.Failed)
+            var deadline = DateTime.UtcNow + chooseTimeout;
+            var leftRestSite = false;
+            while (!chooseTask.IsCompleted && DateTime.UtcNow < deadline)
             {
-                throw new ApiException(409, "invalid_action", $"Rest option failed: {DescribeGameTaskFailure(chooseTask)}.", new
+                await WaitForNextFrameAsync();
+                if (ActiveScreenContext.Instance.GetCurrentScreen() is not NRestSiteRoom)
                 {
-                    action = "choose_rest_option",
-                    option_index = request.option_index,
-                    option_id = selectedOption.OptionId
-                });
+                    leftRestSite = true;
+                    break;
+                }
             }
 
-            if (chooseOutcome == GameTaskWaitOutcome.TimedOut)
+            if (leftRestSite && !chooseTask.IsCompleted)
             {
                 ObserveBackgroundResult(chooseTask, "choose_rest_option");
-                timeoutMessage = GameTaskWaitPolicy.DescribeTimeout("choose_rest_option", chooseTimeout);
-                stable = false;
+                var remaining = deadline - DateTime.UtcNow;
+                stable = await WaitForRestOptionTransitionAsync(remaining > TimeSpan.FromSeconds(2) ? remaining : TimeSpan.FromSeconds(2));
             }
             else
             {
-                var accepted = await completedChooseTask!;
-                if (accepted)
+                var remaining = deadline - DateTime.UtcNow;
+                var completedChooseTask = await WaitForGameTaskAsync(chooseTask, remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                var chooseOutcome = ClassifyGameTaskWait(chooseTask, completedChooseTask == null);
+                if (chooseOutcome == GameTaskWaitOutcome.Failed)
                 {
-                    await WaitForRestOptionTransitionAsync(TimeSpan.FromSeconds(2));
-                    stable = true;
+                    throw new ApiException(409, "invalid_action", $"Rest option failed: {DescribeGameTaskFailure(chooseTask)}.", new
+                    {
+                        action = "choose_rest_option",
+                        option_index = request.option_index,
+                        option_id = selectedOption.OptionId
+                    });
+                }
+
+                if (chooseOutcome == GameTaskWaitOutcome.TimedOut)
+                {
+                    ObserveBackgroundResult(chooseTask, "choose_rest_option");
+                    timeoutMessage = GameTaskWaitPolicy.DescribeTimeout("choose_rest_option", chooseTimeout);
+                    stable = false;
                 }
                 else
                 {
-                    stable = false;
+                    var accepted = await completedChooseTask!;
+                    if (accepted)
+                    {
+                        await WaitForRestOptionTransitionAsync(TimeSpan.FromSeconds(2));
+                        stable = true;
+                    }
+                    else
+                    {
+                        stable = false;
+                    }
                 }
             }
         }
@@ -1078,9 +1115,21 @@ internal static partial class GameActionService
 
             var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
 
-            // Screen changed entirely (e.g. SMITH opened card selection)
+            // Screen changed entirely (e.g. SMITH/COOK/CLONE opened card selection). Wait until a
+            // card selection screen has actually populated its selectable cards so callers do not
+            // receive an empty mid-transition frame.
             if (currentScreen is not NRestSiteRoom restSiteRoom)
             {
+                if (currentScreen is NCardGridSelectionScreen or NChooseACardSelectionScreen)
+                {
+                    if (GameStateService.CanSelectDeckCard(currentScreen) || GameStateService.CanConfirmSelection(currentScreen))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
                 return true;
             }
 

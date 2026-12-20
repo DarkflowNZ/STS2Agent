@@ -171,23 +171,20 @@ internal sealed partial class AgentLoop
                 }
             }
             reportPhase?.Invoke(PlayPhases.RequestingModel);
-            // Order is the cache contract: everything that does not change between two decisions on the
-            // same screen comes first, and only this step's state and the instruction it answers come
-            // last. The state used to sit at index 1, which invalidated every message after it on every
-            // step, so a provider's prefix cache could never reuse the prompt it had just paid for.
+            // Order is the cache contract: messages are ordered by strictly increasing volatility so a
+            // provider's prefix cache stays warm not only across turns in the same fight, but also
+            // across screen transitions (MAP -> COMBAT -> REWARD -> MAP) until deck/relics change:
+            //   1. Run-constant static prefix: PlaySystem, reply language, player preferences, StaticRunJson.
+            //   2. Per-screen guidance: PlaybookGuidance(screen), ScreenGuidance(screen).
+            //   3. Floor/refreshable context: journal digest, planner strategy, team context.
+            //   4. Per-step volatile state: vision, recent memory, player guidance, DynamicStateJson, ActNow.
             var screen = PlaybookSections.ScreenOfCompactState(stateJson);
             var screenLabel = string.IsNullOrWhiteSpace(screen) ? "UNKNOWN" : screen.Trim();
             var messages = new List<LlmMessage>
             {
-                LlmMessage.System(PlayPrompt.PlaySystem, ContextPart.Static),
-                // Never empty: a screen with no section of its own gets the index of the sections, so
-                // the model is never told that there is no playbook for what it is looking at.
-                LlmMessage.System(
-                    "Playbook for the screen in the latest state (" + screenLabel + "):\n" + PlayPrompt.PlaybookGuidance(screen), ContextPart.Guidance)
+                LlmMessage.System(PlayPrompt.PlaySystem, ContextPart.Static)
             };
 
-            // The reply-language choice rides the static prefix: it changes only when the player changes
-            // the setting, so it never invalidates the per-step cache the way a state-bearing line would.
             var playLanguage = PlayPrompt.ReplyLanguageInstruction(settings.ReplyLanguage);
             if (playLanguage.Length > 0)
             {
@@ -198,27 +195,32 @@ internal sealed partial class AgentLoop
             if (playerPreferences.Length > 0)
             {
                 // User-authored taste belongs in a User message (not System role) while staying in
-                // the static prefix so prompt caching stays warm across turns.
+                // the static prefix so prompt caching stays warm across turns and screen transitions.
                 messages.Add(LlmMessage.User(
                     "Standing player playstyle preferences (user-configured taste; obey live state and legal available_actions first):\n"
                     + playerPreferences, part: ContextPart.Static));
             }
+
+            // Hoist unchanging run inventory (deck, relics, relic descriptions, ascension effects,
+            // act/boss/mode) and baseline glossary ahead of per-screen guidance so prefix caches stay
+            // warm across room transitions as well as across combat turns (#234).
+            var stateSplit = _stateSplitCache.Split(PromptStateDiet.Apply(stateJson), screenLabel);
+            if (stateSplit.StaticRunJson != null)
+            {
+                messages.Add(LlmMessage.System(
+                    "Current run static context:\n" + stateSplit.StaticRunJson, ContextPart.Static));
+            }
+
+            // Never empty: a screen with no section of its own gets the index of the sections, so
+            // the model is never told that there is no playbook for what it is looking at.
+            messages.Add(LlmMessage.System(
+                "Playbook for the screen in the latest state (" + screenLabel + "):\n" + PlayPrompt.PlaybookGuidance(screen), ContextPart.Guidance));
 
             var screenGuidance = PlayPrompt.ScreenGuidance(screen);
             if (!string.IsNullOrEmpty(screenGuidance))
             {
                 messages.Add(LlmMessage.System(
                     "Strategy for the screen in the latest state (" + screenLabel + "):\n" + screenGuidance, ContextPart.Guidance));
-            }
-
-            // Hoist unchanging run inventory (deck, relics, relic descriptions, ascension effects) and
-            // baseline glossary into the static prefix ahead of refreshable journal/planner messages so
-            // Boss/combat prefix caches stay warm even when strategy refreshes mid-fight (#234).
-            var stateSplit = _stateSplitCache.Split(PromptStateDiet.Apply(stateJson), screenLabel);
-            if (stateSplit.StaticRunJson != null)
-            {
-                messages.Add(LlmMessage.System(
-                    "Current run static context:\n" + stateSplit.StaticRunJson, ContextPart.Static));
             }
 
             var journalDigest = _runJournalDigest?.Invoke(stateJson);
@@ -277,8 +279,8 @@ internal sealed partial class AgentLoop
 
             // Static run inventory and baseline glossary were hoisted above; only volatile frame fields remain.
             messages.Add(LlmMessage.User("Latest compact game state:\n" + stateSplit.DynamicStateJson, part: ContextPart.State));
-            var plans = settings.TurnPlansEnabled;
-            messages.Add(LlmMessage.User(plans && NonCombatOnlyPolicy.IsCombatSnapshot(stateJson)
+            var plans = settings.TurnPlansEnabled && ActChannelFor(resolved, allowAct: true) != ActChannel.ReplyJson;
+            messages.Add(LlmMessage.User(plans && string.Equals(screen, "COMBAT", StringComparison.OrdinalIgnoreCase)
                 ? PlayPrompt.ActNowInstruction + " " + PlayPrompt.PlanTurnInstruction
                 : PlayPrompt.ActNowInstruction, part: ContextPart.Guidance));
             AppendJsonActFallbackIfNeeded(messages, resolved, allowAct: true);

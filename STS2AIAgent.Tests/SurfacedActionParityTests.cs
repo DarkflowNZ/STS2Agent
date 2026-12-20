@@ -32,7 +32,8 @@ internal static class SurfacedActionParityTests
             + "second copy of the native CanConfirm metadata.");
 
         // The probe keeps both native gates the payload used to ignore.
-        Assert.Contains("combatMetadata.RequiresConfirmation&&combatMetadata.CanConfirm", probe, StringComparison.Ordinal);
+        Assert.Contains("combatMetadata.CanConfirm", probe, StringComparison.Ordinal);
+        Assert.Contains("combatMetadata.MinSelect<combatMetadata.MaxSelect", probe, StringComparison.Ordinal);
         Assert.Contains("gridMetadata.CanConfirm", probe, StringComparison.Ordinal);
         Assert.Contains("gridMetadata.MinSelect<gridMetadata.MaxSelect", probe, StringComparison.Ordinal);
     }

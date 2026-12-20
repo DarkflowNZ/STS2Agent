@@ -60,6 +60,12 @@ internal sealed class PlayStateSplitCache
         "character",
         "ascension",
         "ascension_effects",
+        "game_mode",
+        "dominion_id",
+        "custom",
+        "rotating_character",
+        "act_id",
+        "boss_id",
         "max_energy",
         "base_orb_slots",
         "deck",
@@ -113,11 +119,10 @@ internal sealed class PlayStateSplitCache
         }
 
         var runScope = Text(state["run_id"]) ?? "_default_";
-        var screenScope = !string.IsNullOrWhiteSpace(screen)
-            ? screen.Trim()
-            : Text(state["screen"]) ?? "UNKNOWN";
         var inventoryJson = staticRunObj.ToJsonString(Compact);
-        var cacheKey = runScope + "\n" + screenScope + "\n" + inventoryJson;
+        // Key by (run_id, inventory) rather than screen so StaticRunJson stays byte-identical
+        // across screen transitions (MAP -> COMBAT -> REWARD -> MAP) until deck/relics/act change.
+        var cacheKey = runScope + "\n" + inventoryJson;
 
         CacheEntry entry;
         lock (_sync)

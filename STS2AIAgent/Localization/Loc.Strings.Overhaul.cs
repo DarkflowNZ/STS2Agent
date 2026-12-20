@@ -35,6 +35,7 @@ internal static partial class Loc
         map["奖励里没有需要取舍的项目，全部领取并继续。"] = "Nothing in the rewards needs a choice; take them all and continue.";
         map["先领取金币或遗物；选卡留给模型。"] = "Take the gold or relic first; the card pick is left to the model.";
         map["先领取空槽可装下的药水；其余奖励留给模型。"] = "Take the potion that fits an open slot; the rest stays with the model.";
+        map["展开选卡奖励以查看候选卡牌。"] = "Open the card reward to inspect the offered cards.";
         map["事件只剩一个可选项。"] = "The event has a single option left.";
         map["只有一个可选项。"] = "There is a single option.";
         map["休息点只有一个可用选项。"] = "The rest site has a single available option.";

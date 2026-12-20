@@ -46,10 +46,12 @@ internal sealed record ActIndexError(
         });
 }
 
-internal static class ActIndexValidator
+internal static partial class ActIndexValidator
 {
     /// <summary>Whether the action cannot be dispatched without one of the indices it reads.</summary>
-    internal static bool RequiresIndex(string action) => OptionPaths.ContainsKey(action);
+    internal static bool RequiresIndex(string action) =>
+        OptionPaths.ContainsKey(action) &&
+        !string.Equals(action, "resolve_rewards", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Where an action's option index lives in the compact state, primary path first.</summary>
     private static readonly Dictionary<string, string[][]> OptionPaths = new(StringComparer.OrdinalIgnoreCase)
@@ -79,6 +81,53 @@ internal static class ActIndexValidator
 
     private const string HandPath = "combat.hand";
 
+    private const string HandCidPath = "combat.hand[].cid";
+
+    /// <summary>
+    /// Resolves <c>card_cid</c> to its current hand index for <c>play_card</c>, or returns an error
+    /// naming <c>card_cid</c> and the valid hand IDs (with a swap hint if it matches a hand index).
+    /// </summary>
+    public static ActIndexError? ResolveCardCid(
+        int? cardCid,
+        string compactStateJson,
+        out int? resolvedIndex)
+    {
+        resolvedIndex = null;
+        if (cardCid is not { } cid)
+        {
+            return null;
+        }
+
+        var (validIndices, validCids, cidToIndex) = ReadHandIdentifiers(compactStateJson);
+        if (cid < 0)
+        {
+            return new ActIndexError(
+                400,
+                "invalid_request",
+                $"card_cid {cid} must be >= 0 (valid card_cid values: [{string.Join(", ", validCids)}]).",
+                "card_cid",
+                cid,
+                HandCidPath,
+                validCids);
+        }
+
+        if (cidToIndex.TryGetValue((uint)cid, out var index))
+        {
+            resolvedIndex = index;
+            return null;
+        }
+
+        var swapHint = validIndices.Contains(cid)
+            ? $" (it matches hand index i={cid}; pass card_index={cid} or use card_cid from combat.hand[].cid: [{string.Join(", ", validCids)}])"
+            : $" (valid card_cid values: [{string.Join(", ", validCids)}])";
+        return OutOfRange(
+            $"card_cid {cid} is not in the latest combat.hand[].cid{swapHint}.",
+            "card_cid",
+            cid,
+            HandCidPath,
+            validCids);
+    }
+
     /// <summary>
     /// Option-index values that are commands rather than list positions, by action. A sentinel is
     /// never judged against the payload list: resolve_rewards' -1 means "skip the card reward", and
@@ -101,7 +150,9 @@ internal static class ActIndexValidator
         int? targetIndex,
         int? optionIndex,
         string availableActionsJson,
-        string compactStateJson)
+        string compactStateJson,
+        int? cardCid = null,
+        string? wrongCardId = null)
     {
         var requiresIndex = false;
         var requiresTarget = false;
@@ -153,9 +204,118 @@ internal static class ActIndexValidator
 
             if (requiresIndex && index is null)
             {
-                return playCard
-                    ? Missing("card_index must come from the latest combat.hand.", "card_index", HandPath, optionList.Indices)
-                    : Missing("option_index must come from the latest payload.", "option_index", optionList.Field, optionList.Indices);
+                if (playCard)
+                {
+                    return Missing("card_index must come from the latest combat.hand.", "card_index", HandPath, optionList.Indices);
+                }
+
+                if (string.Equals(action, "select_deck_card", StringComparison.OrdinalIgnoreCase) && optionList.Found)
+                {
+                    var (_, cardSummary) = ReadSelectionCardOptions(root, OptionPaths[action]);
+                    var validList = cardSummary.Length > 0 ? cardSummary : string.Join(", ", optionList.Indices);
+                    string message;
+                    if (!string.IsNullOrWhiteSpace(wrongCardId))
+                    {
+                        var matches = FindMatchingCardIndices(root, OptionPaths[action], wrongCardId);
+                        var matchHint = matches.Count == 1
+                            ? $"\"{wrongCardId}\" is a card_id, not an integer option_index (use option_index={matches[0]})."
+                            : matches.Count > 1
+                                ? $"\"{wrongCardId}\" is a card_id, not an integer option_index (matching option_index values: [{string.Join(", ", matches)}])."
+                                : "select_deck_card uses integer option_index from selection.cards[].i, not card_id, card_cid, or card_index.";
+                        message = $"option_index must come from the latest selection.cards (selection.cards[].i: [{validList}]); {matchHint}";
+                    }
+                    else
+                    {
+                        message = cardCid != null || cardIndex != null
+                            ? $"option_index must come from the latest selection.cards (valid option_index values: [{validList}]); select_deck_card uses option_index, not card_cid or card_index."
+                            : $"option_index must come from the latest selection.cards (valid option_index values: [{validList}]).";
+                    }
+
+                    return Missing(message, "option_index", optionList.Field, optionList.Indices);
+                }
+
+                if (IsShopIndexedAction(action) && optionList.Found)
+                {
+                    var (usableIndices, usableSummary) = ReadUsableShopOptions(action, root, OptionPaths[action]);
+                    var validIndices = usableIndices.Count > 0 ? usableIndices : optionList.Indices;
+                    var validText = usableSummary.Length > 0
+                        ? $"affordable: [{usableSummary}]"
+                        : $"valid option_index values: [{string.Join(", ", validIndices)}]";
+                    var wrongFieldHint = !string.IsNullOrWhiteSpace(wrongCardId)
+                        ? $"; {action} uses integer option_index, not card_id, card_cid, or card_index."
+                        : cardCid != null || cardIndex != null
+                            ? $"; {action} uses option_index, not card_cid or card_index."
+                            : ".";
+                    return Missing(
+                        $"option_index must come from the latest {optionList.Field} ({validText}){wrongFieldHint}",
+                        "option_index",
+                        optionList.Field,
+                        validIndices);
+                }
+
+                if (IsPotionIndexedAction(action) && optionList.Found)
+                {
+                    var (usableIndices, usableSummary) = ReadUsablePotionOptions(action, root, OptionPaths[action]);
+                    var validIndices = usableIndices.Count > 0 ? usableIndices : optionList.Indices;
+                    var modeLabel = string.Equals(action, "discard_potion", StringComparison.OrdinalIgnoreCase)
+                        ? "discardable"
+                        : "usable";
+                    var validText = usableSummary.Length > 0
+                        ? $"{modeLabel}: [{usableSummary}]"
+                        : $"valid option_index values: [{string.Join(", ", validIndices)}]";
+                    var wrongFieldHint = cardCid != null || cardIndex != null
+                        ? $"; {action} uses option_index, not card_cid or card_index."
+                        : ".";
+                    return Missing(
+                        $"option_index must come from the latest {optionList.Field} ({validText}){wrongFieldHint}",
+                        "option_index",
+                        optionList.Field,
+                        validIndices);
+                }
+
+                if (string.Equals(action, "claim_reward", StringComparison.OrdinalIgnoreCase) && optionList.Found)
+                {
+                    var (claimableIndices, claimableSummary) = ReadClaimableRewardOptions(root, OptionPaths[action]);
+                    var validIndices = claimableIndices.Count > 0 ? claimableIndices : optionList.Indices;
+                    var validText = claimableSummary.Length > 0
+                        ? $"claimable: [{claimableSummary}]"
+                        : $"valid option_index values: [{string.Join(", ", validIndices)}]";
+                    var wrongFieldHint = cardCid != null || cardIndex != null
+                        ? "; claim_reward uses option_index, not card_cid or card_index."
+                        : ".";
+                    return Missing(
+                        $"option_index must come from the latest {optionList.Field} ({validText}){wrongFieldHint}",
+                        "option_index",
+                        optionList.Field,
+                        validIndices);
+                }
+
+                if (string.Equals(action, "choose_rest_option", StringComparison.OrdinalIgnoreCase) && optionList.Found)
+                {
+                    var (enabledIndices, enabledSummary) = ReadEnabledRestOptions(root, OptionPaths[action]);
+                    var validIndices = enabledIndices.Count > 0 ? enabledIndices : optionList.Indices;
+                    var message = enabledSummary.Length > 0
+                        ? $"option_index must come from the latest rest.options (enabled: [{enabledSummary}])."
+                        : "option_index must come from the latest rest.options.";
+                    return Missing(message, "option_index", optionList.Field, validIndices);
+                }
+
+                if (!string.IsNullOrWhiteSpace(wrongCardId) || cardCid != null || cardIndex != null)
+                {
+                    var listName = optionList.Field ?? "payload";
+                    var validList = string.Join(", ", optionList.Indices);
+                    var validText = optionList.Found ? $" (valid option_index values: [{validList}])" : string.Empty;
+                    var fieldHint = !string.IsNullOrWhiteSpace(wrongCardId)
+                        ? $"{action} uses integer option_index, not card_id, card_cid, or card_index."
+                        : $"{action} uses option_index, not card_cid or card_index.";
+                    return Missing(
+                        $"option_index must come from the latest {listName}{validText}; {fieldHint}",
+                        "option_index",
+                        optionList.Field,
+                        optionList.Indices);
+                }
+
+                return Missing("option_index must come from the latest payload.", "option_index", optionList.Field, optionList.Indices);
             }
 
             if (requiresTarget && targetIndex is null)
@@ -172,7 +332,17 @@ internal static class ActIndexValidator
             {
                 if (!optionList.Indices.Contains(playedCard))
                 {
-                    return OutOfRange($"card_index {playedCard} is not in the latest combat.hand.", "card_index", playedCard, HandPath, optionList.Indices);
+                    var message = $"card_index {playedCard} is not in the latest combat.hand.";
+                    if (playedCard >= 0)
+                    {
+                        var (validIndices, _, cidToIndex) = ReadHandIdentifiers(compactStateJson);
+                        if (cidToIndex.ContainsKey((uint)playedCard))
+                        {
+                            message = $"card_index {playedCard} is not in the latest combat.hand (it matches card_cid={playedCard}; pass card_cid={playedCard} or use card_index in [{string.Join(", ", validIndices)}]).";
+                        }
+                    }
+
+                    return OutOfRange(message, "card_index", playedCard, HandPath, optionList.Indices);
                 }
 
                 if (targetList.Count > 0)
@@ -195,13 +365,143 @@ internal static class ActIndexValidator
                 var sentinel = IndexSentinels.TryGetValue(action, out var sentinels) && sentinels.Contains(option);
                 if (!sentinel && !optionList.Indices.Contains(option))
                 {
+                    if (string.Equals(action, "select_deck_card", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var (_, cardSummary) = ReadSelectionCardOptions(root, OptionPaths[action]);
+                        var validList = cardSummary.Length > 0 ? cardSummary : string.Join(", ", optionList.Indices);
+                        var message = $"option_index {option} is not in the latest payload for select_deck_card (selection.cards[].i: [{validList}]).";
+                        if (option >= 0)
+                        {
+                            var (_, _, cidToIndex) = ReadHandIdentifiers(compactStateJson);
+                            if (cidToIndex.ContainsKey((uint)option))
+                            {
+                                message = $"option_index {option} is not in the latest payload for select_deck_card (it matches combat.hand[].cid={option}; select_deck_card uses option_index from selection.cards[].i: [{validList}]).";
+                            }
+                        }
+
+                        return OutOfRange(message, "option_index", option, optionList.Field, optionList.Indices);
+                    }
+
+                    if (IsShopIndexedAction(action))
+                    {
+                        var (usableIndices, usableSummary) = ReadUsableShopOptions(action, root, OptionPaths[action]);
+                        var validIndices = usableIndices.Count > 0 ? usableIndices : optionList.Indices;
+                        var message = usableSummary.Length > 0
+                            ? $"option_index {option} is not in the latest payload for {action} (affordable {optionList.Field}[].i: [{usableSummary}])."
+                            : $"option_index {option} is not in the latest payload for {action}.";
+                        return OutOfRange(message, "option_index", option, optionList.Field, validIndices);
+                    }
+
+                    if (IsPotionIndexedAction(action))
+                    {
+                        var (usableIndices, usableSummary) = ReadUsablePotionOptions(action, root, OptionPaths[action]);
+                        var validIndices = usableIndices.Count > 0 ? usableIndices : optionList.Indices;
+                        var modeLabel = string.Equals(action, "discard_potion", StringComparison.OrdinalIgnoreCase)
+                            ? "discardable"
+                            : "usable";
+                        var message = usableSummary.Length > 0
+                            ? $"option_index {option} is not in the latest payload for {action} ({modeLabel} {optionList.Field}[].i: [{usableSummary}])."
+                            : $"option_index {option} is not in the latest payload for {action}.";
+                        return OutOfRange(message, "option_index", option, optionList.Field, validIndices);
+                    }
+
+                    if (string.Equals(action, "claim_reward", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var (claimableIndices, claimableSummary) = ReadClaimableRewardOptions(root, OptionPaths[action]);
+                        var validIndices = claimableIndices.Count > 0 ? claimableIndices : optionList.Indices;
+                        var message = claimableSummary.Length > 0
+                            ? $"option_index {option} is not in the latest payload for claim_reward (claimable {optionList.Field}[].i: [{claimableSummary}])."
+                            : $"option_index {option} is not in the latest payload for claim_reward.";
+                        return OutOfRange(message, "option_index", option, optionList.Field, validIndices);
+                    }
+
+                    if (string.Equals(action, "choose_rest_option", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var (enabledIndices, enabledSummary) = ReadEnabledRestOptions(root, OptionPaths[action]);
+                        var validIndices = enabledIndices.Count > 0 ? enabledIndices : optionList.Indices;
+                        var message = enabledSummary.Length > 0
+                            ? $"option_index {option} is not in the latest payload for choose_rest_option (enabled rest.options[].i: [{enabledSummary}])."
+                            : $"option_index {option} is not in the latest payload for choose_rest_option.";
+                        return OutOfRange(message, "option_index", option, optionList.Field, validIndices);
+                    }
+
                     return OutOfRange($"option_index {option} is not in the latest payload for {action}.", "option_index", option, optionList.Field, optionList.Indices);
+                }
+
+                if (IsShopIndexedAction(action) &&
+                    FindIndexedItem(root, OptionPaths[action], option) is { } shopItem &&
+                    !IsUsable(action, shopItem))
+                {
+                    var (usableIndices, usableSummary) = ReadUsableShopOptions(action, root, OptionPaths[action]);
+                    var itemId = ReadShopItemId(action, shopItem);
+                    var label = string.IsNullOrEmpty(itemId) ? string.Empty : $" ({itemId})";
+                    var reason = IsOutOfStock(shopItem) ? "is out of stock" : "is not affordable";
+                    var message = usableSummary.Length > 0
+                        ? $"option_index {option}{label} {reason} (affordable {optionList.Field}[].i: [{usableSummary}])."
+                        : $"option_index {option}{label} {reason}.";
+                    return OutOfRange(message, "option_index", option, optionList.Field, usableIndices, locked: true);
+                }
+
+                if (IsPotionIndexedAction(action))
+                {
+                    var potionError = ValidatePotionOption(action, option, targetIndex, root, optionList);
+                    if (potionError != null)
+                    {
+                        return potionError;
+                    }
+                }
+
+                if (string.Equals(action, "claim_reward", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rewardError = ValidateClaimRewardOption(option, root, optionList);
+                    if (rewardError != null)
+                    {
+                        return rewardError;
+                    }
                 }
 
                 if (string.Equals(action, "choose_event_option", StringComparison.OrdinalIgnoreCase) &&
                     IsLockedIndex(root, OptionPaths[action], option))
                 {
                     return OutOfRange($"option_index {option} is locked.", "option_index", option, optionList.Field, optionList.Indices, locked: true);
+                }
+
+                if (string.Equals(action, "choose_rest_option", StringComparison.OrdinalIgnoreCase) &&
+                    FindIndexedItem(root, OptionPaths[action], option) is { } restOption)
+                {
+                    if (ReadDisabledFlag(restOption))
+                    {
+                        var (enabledIndices, enabledSummary) = ReadEnabledRestOptions(root, OptionPaths[action]);
+                        var optionId = ReadOptionId(restOption);
+                        var label = string.IsNullOrEmpty(optionId) ? string.Empty : $" ({optionId})";
+                        var message = enabledSummary.Length > 0
+                            ? $"option_index {option}{label} is disabled (enabled rest.options[].i: [{enabledSummary}])."
+                            : $"option_index {option}{label} is disabled.";
+                        return OutOfRange(message, "option_index", option, optionList.Field, enabledIndices, locked: true);
+                    }
+
+                    if (ReadBool(restOption, "requires_target"))
+                    {
+                        var validTargets = ReadIntArray(restOption, "valid_target_indices");
+                        if (targetIndex is null)
+                        {
+                            return Missing(
+                                $"target_index must come from rest.options[].valid_target_indices for option_index {option}.",
+                                "target_index",
+                                "rest.options[].valid_target_indices",
+                                validTargets);
+                        }
+
+                        if (validTargets.Count > 0 && !validTargets.Contains(targetIndex.Value))
+                        {
+                            return OutOfRange(
+                                $"target_index {targetIndex.Value} is not in valid_target_indices for rest option {option}.",
+                                "target_index",
+                                targetIndex,
+                                "rest.options[].valid_target_indices",
+                                validTargets);
+                        }
+                    }
                 }
             }
         }
@@ -329,7 +629,7 @@ internal static class ActIndexValidator
 
         if (string.Equals(action, "discard_potion", StringComparison.OrdinalIgnoreCase))
         {
-            if (IsFalse(item, "discard") || ReadLockedFlag(item))
+            if (IsFalse(item, "discard") || IsFalse(item, "can_discard") || ReadLockedFlag(item))
             {
                 return false;
             }
@@ -337,9 +637,9 @@ internal static class ActIndexValidator
             return !item.TryGetProperty("potion_id", out var discardPotion) || discardPotion.ValueKind == JsonValueKind.String;
         }
 
-        if (IsFalse(item, "playable") || IsFalse(item, "enabled") || IsFalse(item, "usable") || IsFalse(item, "claimable")
-            || IsFalse(item, "affordable") || IsFalse(item, "stocked") || IsFalse(item, "available")
-            || IsFalse(item, "actionable") || ReadLockedFlag(item))
+        if (IsFalse(item, "playable") || IsFalse(item, "enabled") || IsFalse(item, "usable") || IsFalse(item, "can_use") || IsFalse(item, "claimable")
+            || IsFalse(item, "affordable") || IsFalse(item, "enough_gold") || IsFalse(item, "stocked") || IsFalse(item, "is_stocked")
+            || IsFalse(item, "available") || IsFalse(item, "actionable") || ReadLockedFlag(item))
         {
             return false;
         }
@@ -474,6 +774,75 @@ internal static class ActIndexValidator
         return item.TryGetProperty("is_locked", out var isLocked) && isLocked.ValueKind == JsonValueKind.True;
     }
 
+    private static bool ReadDisabledFlag(JsonElement item)
+    {
+        if (item.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.False)
+        {
+            return true;
+        }
+
+        return item.TryGetProperty("is_enabled", out var isEnabled) && isEnabled.ValueKind == JsonValueKind.False;
+    }
+
+    private static string? ReadOptionId(JsonElement item) =>
+        item.TryGetProperty("option_id", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static IReadOnlyList<int> ReadIntArray(JsonElement item, string propertyName)
+    {
+        if (!item.TryGetProperty(propertyName, out var array) || array.ValueKind != JsonValueKind.Array)
+        {
+            return Array.Empty<int>();
+        }
+
+        var list = new List<int>();
+        foreach (var element in array.EnumerateArray())
+        {
+            if (element.TryGetInt32(out var value))
+            {
+                list.Add(value);
+            }
+        }
+
+        return list;
+    }
+
+    private static (IReadOnlyList<int> Indices, IReadOnlyList<int> Cids, Dictionary<uint, int> CidToIndex) ReadHandIdentifiers(string? compactStateJson)
+    {
+        var indices = new SortedSet<int>();
+        var cids = new SortedSet<int>();
+        var cidToIndex = new Dictionary<uint, int>();
+        using var document = TryParse(compactStateJson ?? string.Empty);
+        if (document == null || !TryGetArray(document.RootElement, new[] { "combat", "hand" }, out var hand))
+        {
+            return (Array.Empty<int>(), Array.Empty<int>(), cidToIndex);
+        }
+
+        foreach (var card in hand.EnumerateArray())
+        {
+            if (card.ValueKind != JsonValueKind.Object || !TryReadIndex(card, out var index))
+            {
+                continue;
+            }
+
+            indices.Add(index);
+            if ((card.TryGetProperty("cid", out var cidProp) || card.TryGetProperty("combat_card_id", out cidProp))
+                && cidProp.ValueKind == JsonValueKind.Number
+                && cidProp.TryGetUInt32(out var cid))
+            {
+                if (cid <= int.MaxValue)
+                {
+                    cids.Add((int)cid);
+                }
+
+                cidToIndex.TryAdd(cid, index);
+            }
+        }
+
+        return (indices.ToArray(), cids.ToArray(), cidToIndex);
+    }
+
     private static IReadOnlyList<int>? ReadCardTargets(JsonElement root, int cardIndex)
     {
         if (!TryGetArray(root, new[] { "combat", "hand" }, out var hand))
@@ -484,14 +853,15 @@ internal static class ActIndexValidator
         foreach (var card in hand.EnumerateArray())
         {
             if (card.ValueKind != JsonValueKind.Object ||
-                !card.TryGetProperty("i", out var i) ||
-                !i.TryGetInt32(out var value) ||
+                !TryReadIndex(card, out var value) ||
                 value != cardIndex)
             {
                 continue;
             }
 
-            if (!card.TryGetProperty("targets", out var targets) || targets.ValueKind != JsonValueKind.Array)
+            if ((!card.TryGetProperty("targets", out var targets) &&
+                 !card.TryGetProperty("valid_target_indices", out targets)) ||
+                targets.ValueKind != JsonValueKind.Array)
             {
                 return Array.Empty<int>();
             }

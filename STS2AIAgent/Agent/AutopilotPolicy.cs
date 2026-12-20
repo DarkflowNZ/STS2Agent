@@ -46,7 +46,7 @@ internal static class AutopilotPolicy
     /// <summary>Actions that are always a decision, so the last-action-standing rule never takes them.</summary>
     private static readonly HashSet<string> NeverAutomatic = new(StringComparer.OrdinalIgnoreCase)
     {
-        "play_card", "use_potion", "choose_reward_card", "skip_reward_cards", "select_deck_card", "confirm_selection",
+        "play_card", "use_potion", "choose_reward_card", "skip_reward_cards", "select_deck_card", "skip_card_selection", "confirm_selection",
         "buy_card", "buy_relic", "buy_potion", "remove_card_at_shop", "choose_bundle", "confirm_bundle",
         "choose_timeline_epoch", "confirm_timeline_overlay", "crystal_set_tool", "crystal_clear_cell", "resolve_rewards",
         "dismiss_modal", "confirm_modal", "open_shop_inventory", "close_shop_inventory", "end_turn",
@@ -195,10 +195,13 @@ internal static class AutopilotPolicy
 
         var rows = Array(reward, "rewards").ToList();
         var cardsPending = ReadBool(reward, "pending_card_choice") == true || Array(reward, "cards").Any();
+        var cardSkipped = ReadBool(reward, "card_skipped") == true;
         var fullBeltPotion = rows.Any(row => RowType(row) == "potion" && ReadBool(row, "claimable") == false);
-        var needsChoiceRow = rows.Any(row =>
+        var claimableCardRows = rows.Count(row => ReadBool(row, "claimable") == true && RowType(row) == "card");
+        var unskippedCardRow = (!cardSkipped && claimableCardRows > 0) || (cardSkipped && claimableCardRows > 1);
+        var otherChoiceRow = rows.Any(row =>
             ReadBool(row, "claimable") == true
-            && RowType(row) is "card" or "specialcard" or "removecard" or "linkedrewardset");
+            && RowType(row) is "specialcard" or "removecard" or "linkedrewardset");
         var claimablePotions = rows.Count(row => RowType(row) == "potion" && ReadBool(row, "claimable") == true);
         var allPotionsFit = claimablePotions == 0 || CountOpenPotionSlots(root) switch
         {
@@ -206,19 +209,30 @@ internal static class AutopilotPolicy
             null => claimablePotions == 1
         };
 
-        if (Has(actions, "collect_rewards_and_proceed") && !cardsPending && !fullBeltPotion && !needsChoiceRow && allPotionsFit)
+        if (Has(actions, "collect_rewards_and_proceed") && !cardsPending && !fullBeltPotion && !unskippedCardRow && !otherChoiceRow && allPotionsFit)
         {
             return new AutopilotDecision("collect_rewards_and_proceed", null, "reward_collect_all", null);
         }
 
         if (Has(actions, "claim_reward"))
         {
-            // Gold, relic and open-slot potion rows (claimable == true) have no downside; card
-            // rows and full-belt potions (claimable == false) stay with the model.
+            // Gold, relic and open-slot potion rows (claimable == true) have no downside; claim them first.
             var safe = rows.FirstOrDefault(row => ReadBool(row, "claimable") == true && RowType(row) is "gold" or "relic" or "potion");
             if (safe.ValueKind == JsonValueKind.Object && ReadInt(safe, "i") is { } index)
             {
                 return new AutopilotDecision("claim_reward", index, "reward_claim_safe", RowType(safe));
+            }
+
+            // Clicking a plain Card reward only reveals the offered cards on NCardRewardSelectionScreen
+            // (where the model can pick or skip) -- it never commits a card to the deck. Open it so the
+            // model sees the actual card choices instead of an unexpanded button on NRewardsScreen.
+            if (!cardsPending && !cardSkipped)
+            {
+                var cardRow = rows.FirstOrDefault(row => ReadBool(row, "claimable") == true && RowType(row) == "card");
+                if (cardRow.ValueKind == JsonValueKind.Object && ReadInt(cardRow, "i") is { } cardIndex)
+                {
+                    return new AutopilotDecision("claim_reward", cardIndex, "reward_open_card", "card");
+                }
             }
         }
 

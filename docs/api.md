@@ -818,6 +818,7 @@ compact `agent_view` 的 `run.players[]` 原样携带这三个数组。
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `pending_card_choice` | boolean | 是否正在卡牌奖励选择子界面 |
+| `card_skipped` | boolean | 本次奖励卡牌选择是否已被跳过 |
 | `can_proceed` | boolean | 是否可点击继续 |
 | `rewards[]` | object[] | 奖励按钮列表（主奖励界面） |
 | `card_options[]` | object[] | 卡牌奖励候选（卡牌选择子界面） |
@@ -857,6 +858,7 @@ compact `agent_view` 的 `run.players[]` 原样携带这三个数组。
 | --- | --- | --- |
 | `kind` | string | 选牌类型（`"deck_card_select"`、`"deck_upgrade_select"`、`"deck_transform_select"`、`"deck_enchant_select"`） |
 | `prompt` | string | 提示文字（如"选择一张牌移除"） |
+| `can_skip` | boolean | 是否可跳过本次选牌（为 `true` 时可用 `skip_card_selection`） |
 | `cards[]` | object[] | 可选卡牌列表。牌库网格给出完整列表，包括需要滚动才能看到的牌 |
 
 #### `selection.cards[]`
@@ -1698,6 +1700,7 @@ compact 不是 `/state` 的子集，**很多键换了名字**。MCP `get_game_st
 - `choose_reward_card` — 选择奖励卡（`option_index`）
 - `skip_reward_cards` — 跳过卡牌奖励
 - `select_deck_card` — 选择牌组中的牌（`option_index`）
+- `skip_card_selection` — 跳过当前可选选牌界面（`selection.can_skip = true`）
 - `close_cards_view` — 关闭可关闭的看牌屏 `CARDS_VIEW` / `CARD_PILE`（也关闭 `CARD_INSPECT` / `RELIC_INSPECT` 浮层）
 - `confirm_selection` — 确认选择
 - `proceed` — 推进到下一步
@@ -2441,6 +2444,19 @@ Python sidecar 另加 `event_id`、`event_options` 与 `guidance_source`：它�
   - 附魔界面的原生确认忽略空选择，因此 `selection.min_select` 至少为 1；未选牌时 `can_confirm=false`，也不公开 `confirm_selection`，直接请求该动作返回 409。选择 1 到 `max_select` 张都可以确认，无需为提前结束而选满。
 - **稳定条件**：离开选牌界面
 - **超时**：10 秒。实机验证：附魔（0/3）与变化（0/6）都在一次调用内完成（约 0.17–0.19 秒），不需要第二次调用
+
+### `skip_card_selection`
+
+跳过当前允许跳过的选牌界面（如药水或事件触发的 `NChooseACardSelectionScreen`）。
+
+- **前提**：`screen` = `CARD_SELECTION`，`selection.can_skip = true`（原生跳过按钮可用时才会出现在 `available_actions`）
+- **参数**：无
+- **稳定条件**：离开选牌界面
+- **超时**：10 秒
+
+```
+请求: { "action": "skip_card_selection" }
+```
 
 ### `open_chest`
 
