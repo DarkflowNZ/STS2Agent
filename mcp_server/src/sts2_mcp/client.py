@@ -12,6 +12,7 @@ from urllib import error, parse as url_parse, request
 
 from .client_actions import Sts2ActionMethods
 from .discovery import discover_base_url
+from .http_pool import KeepAlivePool, open_pooled_or_urlopen
 from .action_results import (
     compact_action_result,
     with_index_details,
@@ -99,6 +100,7 @@ class Sts2Client(Sts2ActionMethods):
         self._read_timeout = read_timeout or float(os.getenv("STS2_API_READ_TIMEOUT", str(_DEFAULT_READ_TIMEOUT)))
         self._action_timeout = action_timeout or float(os.getenv("STS2_API_ACTION_TIMEOUT", str(_DEFAULT_ACTION_TIMEOUT)))
         self._max_retries = max_retries if max_retries is not None else int(os.getenv("STS2_API_MAX_RETRIES", str(_DEFAULT_MAX_RETRIES)))
+        self._pool = KeepAlivePool(self._base_url)
 
     @property
     def base_url(self) -> str:
@@ -278,10 +280,13 @@ class Sts2Client(Sts2ActionMethods):
                         continue
         except error.HTTPError as exc:
             try:
-                body = exc.read()
-            except (OSError, ValueError, http.client.HTTPException):
-                body = b""
-            raise self._build_api_error(exc.code, body) from exc
+                try:
+                    body = exc.read()
+                except (OSError, ValueError, http.client.HTTPException):
+                    body = b""
+                raise self._build_api_error(exc.code, body) from exc
+            finally:
+                exc.close()
         except error.URLError as exc:
             details: dict[str, Any] = {"reason": str(exc.reason), "path": "/events/stream"}
             if isinstance(exc.reason, (TimeoutError, socket.timeout)):
@@ -429,15 +434,10 @@ class Sts2Client(Sts2ActionMethods):
                 logger.info("Retry %d/%d for %s %s in %.1fs", attempt, retry_count, method, path, delay)
                 time.sleep(delay)
 
-            http_request = request.Request(
-                url=f"{self._base_url}{path}",
-                method=method,
-                data=raw_payload,
-                headers=headers,
-            )
+            http_request = request.Request(f"{self._base_url}{path}", data=raw_payload, headers=headers, method=method)
 
             try:
-                with request.urlopen(http_request, timeout=timeout) as response:
+                with open_pooled_or_urlopen(self._pool, http_request, method, raw_payload, headers, timeout, request.urlopen, action_post=action_post) as response:
                     if not action_post:
                         return self._decode_success(response.read(), expect_object_data=expect_object_data)
 
@@ -447,32 +447,32 @@ class Sts2Client(Sts2ActionMethods):
                         return self._build_uncertain_action_result(path, payload, read_exc)
 
                     try:
-                        return self._decode_action_success(
-                            response_body,
-                            expect_object_data=expect_object_data,
-                        )
+                        return self._decode_action_success(response_body, expect_object_data=expect_object_data)
                     except Sts2ApiError as exc:
                         if exc.code == "invalid_response":
                             return self._build_uncertain_action_result(path, payload, exc)
                         exc.retryable = _action_error_retryable(exc)
                         raise
             except error.HTTPError as exc:
-                if not action_post:
-                    last_error = self._build_api_error(exc.code, exc.read())
-                    if not last_error.retryable or attempt >= retry_count:
-                        raise last_error
-                    continue
-
                 try:
-                    response_body = exc.read()
-                except _ACTION_RESPONSE_READ_EXCEPTIONS as read_exc:
-                    return self._build_uncertain_action_result(path, payload, read_exc)
+                    if not action_post:
+                        last_error = self._build_api_error(exc.code, exc.read())
+                        if not last_error.retryable or attempt >= retry_count:
+                            raise last_error
+                        continue
 
-                last_error = self._build_action_api_error(exc.code, response_body)
-                if last_error.code == "invalid_response":
-                    return self._build_uncertain_action_result(path, payload, last_error)
-                last_error.retryable = _action_error_retryable(last_error)
-                raise last_error
+                    try:
+                        response_body = exc.read()
+                    except _ACTION_RESPONSE_READ_EXCEPTIONS as read_exc:
+                        return self._build_uncertain_action_result(path, payload, read_exc)
+
+                    last_error = self._build_action_api_error(exc.code, response_body)
+                    if last_error.code == "invalid_response":
+                        return self._build_uncertain_action_result(path, payload, last_error)
+                    last_error.retryable = _action_error_retryable(last_error)
+                    raise last_error
+                finally:
+                    exc.close()
             except error.URLError as exc:
                 if action_post:
                     if not isinstance(exc.reason, _ACTION_UNREACHABLE_REASONS):

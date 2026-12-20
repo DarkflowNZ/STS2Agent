@@ -401,5 +401,41 @@ class EnumeratePathsTests(unittest.TestCase):
         self.assertEqual(context["route_options"][0]["path_count"], 2)
 
 
+class FileLockTests(unittest.TestCase):
+    def test_locked_root_normalizes_path_and_uses_nonblocking_windows_lock(self) -> None:
+        from sts2_mcp import file_locks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "kb"
+            root.mkdir()
+            unnormalized = root / ".." / "kb"
+            seen_keys: list[str] = []
+            original_get_lock = file_locks._get_root_lock
+
+            def recording_get_lock(key: str):
+                seen_keys.append(key)
+                return original_get_lock(key)
+
+            with patch.object(file_locks, "_get_root_lock", side_effect=recording_get_lock):
+                with file_locks.locked_root(root):
+                    with file_locks.locked_root(unnormalized):
+                        pass
+
+            self.assertEqual(seen_keys, [str(root.resolve()), str(root.resolve())])
+
+            if file_locks.msvcrt is not None:
+                modes: list[int] = []
+
+                def fake_locking(fd: int, mode: int, nbytes: int) -> None:
+                    modes.append(mode)
+
+                with patch.object(file_locks.msvcrt, "locking", side_effect=fake_locking):
+                    with file_locks.locked_root(root):
+                        pass
+
+                self.assertIn(file_locks.msvcrt.LK_NBLCK, modes)
+                self.assertNotIn(file_locks.msvcrt.LK_LOCK, modes)
+
+
 if __name__ == "__main__":
     unittest.main()

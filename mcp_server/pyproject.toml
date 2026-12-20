@@ -3,9 +3,9 @@ name = "sts2-ai-agent-mcp"
 version = "0.20.1"
 description = "FastMCP wrapper for the local STS2 AI Agent mod"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
-    "fastmcp>=3.1.0,<4.0.0",
+    "fastmcp>=3.2.0,<4.0.0",
     # Imported directly: server.py types its tool arguments with Annotated[..., Field(...)] so the
     # per-argument contract lands in each tool's inputSchema, where an MCP client renders it.
     "pydantic>=2,<3",

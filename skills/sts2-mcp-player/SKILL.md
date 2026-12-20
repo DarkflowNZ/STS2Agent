@@ -21,7 +21,7 @@ offers it. Follow the shared contract below and respect host limits on autonomou
 
 Mode B: the mod acts, you plan. Start/pause the mod through the local `POST /session/control` endpoint and use `get_planner_briefing` / `update_play_strategy` for strategic guidance. Do not issue competing direct actions while mod auto-play owns the character.
 
-The in-game overlay agent loads the shared play contract below plus the screen-playbooks.md section for the screen it is on as its system prompt. Follow those same documents. Do not invent a parallel workflow.
+The in-game overlay agent loads the shared play contract below plus the `screen-playbooks.md` and `strategy.md` sections for the screen it is on as its system prompt. Follow those same documents. Do not invent a parallel workflow.
 
 <!-- BEGIN SHARED PLAY CONTRACT -->
 

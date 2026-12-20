@@ -47,7 +47,7 @@ Read `shop.cards[]`, `shop.relics[]`, `shop.potions[]` and `shop.remove`. **`aff
 
 ## Card rewards: take or skip
 
-Read the whole deck and count multiplicities, not the number of grouped lines. Compare every card with skipping: take it only when it improves the next fights, fills a missing role, or strengthens a coherent plan. More synergy is not automatically more value. A large deck can work, but redundant attacks can dilute setup and defense. Never force a fixed deck-size target. Use `collect_rewards_and_proceed` to skip when `reward.can_proceed` is true and the offered cards do not improve the deck.
+Read the whole deck and count multiplicities, not the number of grouped lines. Compare every card with skipping: take it only when it improves the next fights, fills a missing role, or strengthens a coherent plan. More synergy is not automatically more value. A large deck can work, but redundant attacks can dilute setup and defense. Never force a fixed deck-size target. To skip offered cards, call `skip_reward_cards` when `reward.pending_card_choice = true`, then finish with `collect_rewards_and_proceed` once no unskipped card/choice row remains.
 
 ## Event options: how to choose
 

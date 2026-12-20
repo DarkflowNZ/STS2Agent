@@ -382,6 +382,33 @@ class TypedClientGetterTests(unittest.TestCase):
             [{"name": "choose_map_node"}],
         )
 
+    def test_http_error_responses_are_closed_on_request_and_iter_events(self) -> None:
+        import io
+        import warnings
+        from urllib import error as urlerror
+
+        client = Sts2Client(base_url="http://127.0.0.1:8080", max_retries=0)
+        body = json.dumps(
+            {"ok": False, "error": {"code": "not_found", "message": "missing", "retryable": False}}
+        ).encode("utf-8")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ResourceWarning)
+
+            req_fp = io.BytesIO(body)
+            req_err = urlerror.HTTPError(client.base_url + "/state", 404, "Not Found", None, req_fp)
+            with patch("sts2_mcp.client.request.urlopen", side_effect=req_err):
+                with self.assertRaises(Sts2ApiError):
+                    client.get_state()
+            self.assertTrue(req_fp.closed)
+
+            sse_fp = io.BytesIO(body)
+            sse_err = urlerror.HTTPError(client.base_url + "/events/stream", 503, "Unavailable", None, sse_fp)
+            with patch("sts2_mcp.client.request.urlopen", side_effect=sse_err):
+                with self.assertRaises(Sts2ApiError):
+                    list(client.iter_events())
+            self.assertTrue(sse_fp.closed)
+
 
 if __name__ == "__main__":
     unittest.main()

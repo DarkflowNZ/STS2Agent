@@ -282,6 +282,82 @@ class McpStateDietTests(unittest.TestCase):
         self.assertTrue(c1_second["run"]["deck_unchanged"])
         self.assertIn("deck", c2_first["run"])
 
+    def test_combat_dynamic_noise_and_hand_cid_only_without_mutating_input(self) -> None:
+        raw_view = _bloated_raw_state()["agent_view"]
+        raw_view["combat"]["lethal_risks"] = []
+        raw_view["combat"]["exhaust"] = []
+        raw_view["combat"]["player"] = {
+            "hp": "64/80",
+            "arrows": [],
+            "available_arrows": 0,
+            "melody": None,
+            "orbs": [],
+            "pets": [],
+            "powers": [],
+            "pet_missing": False,
+            "stars": 0,
+            "focus": 0,
+        }
+        raw_view["combat"]["enemies"] = [
+            {
+                "i": 0,
+                "enemy_id": "JAW_WORM",
+                "base_max_hp": 42,
+                "hp": "42/42",
+                "alive": True,
+                "powers": [],
+                "intents": [
+                    {
+                        "type": "Attack",
+                        "damage": 11,
+                        "hits": None,
+                        "total_damage": None,
+                        "label": "",
+                        "status_card_count": 0,
+                    }
+                ],
+            },
+            {
+                "i": 1,
+                "enemy_id": "LOUSE",
+                "base_max_hp": 12,
+                "hp": "0/12",
+                "alive": False,
+                "block": 5,
+                "intents": [{"type": "Defend"}],
+                "intent": "Defend",
+                "move_id": "CURL",
+                "powers": [],
+            },
+        ]
+        raw_view["combat"]["threat"] = {
+            "max_block": {"cards": [1], "cids": [11]},
+            "kill_options": [{"cards": [0], "cids": [10]}],
+        }
+        snapshot_before = deepcopy(raw_view)
+
+        slimmed = slim_compact_state(raw_view)
+        # slim_compact_state drops combat dynamic noise but preserves hand[].i for turn_plan resolution.
+        self.assertNotIn("lethal_risks", slimmed["combat"])
+        self.assertNotIn("exhaust", slimmed["combat"])
+        self.assertEqual(slimmed["combat"]["player"], {"hp": "64/80"})
+        alive_enemy, dead_enemy = slimmed["combat"]["enemies"]
+        self.assertNotIn("base_max_hp", alive_enemy)
+        self.assertNotIn("powers", alive_enemy)
+        self.assertEqual(alive_enemy["intents"], [{"type": "Attack", "damage": 11}])
+        for dead_key in ("base_max_hp", "powers", "intents", "intent", "move_id", "block"):
+            self.assertNotIn(dead_key, dead_enemy)
+        self.assertIn("i", slimmed["combat"]["hand"][0])
+        self.assertIn("cards", slimmed["combat"]["threat"]["max_block"])
+
+        # SessionStateDedup drops hand[].i and threat.*.cards once every card has a numeric cid.
+        deduped = SessionStateDedup().apply_to_state(raw_view)
+        for card in deduped["combat"]["hand"]:
+            self.assertNotIn("i", card)
+        self.assertNotIn("cards", deduped["combat"]["threat"]["max_block"])
+        self.assertNotIn("cards", deduped["combat"]["threat"]["kill_options"][0])
+        self.assertEqual(raw_view, snapshot_before)
+
 
 if __name__ == "__main__":
     unittest.main()

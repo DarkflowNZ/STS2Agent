@@ -41,7 +41,7 @@ def _acquire_file_lock(lock_file: Any) -> bool:
     lock_file.seek(0)
     for attempt in range(50):
         try:
-            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
             return True
         except OSError:
             if attempt == 49:
@@ -64,7 +64,7 @@ def _release_file_lock(lock_file: Any, locked: bool) -> None:
 @contextmanager
 def locked_root(root_dir: Path) -> Iterator[None]:
     """Serialize read-modify-write across threads, instances, and OS processes."""
-    key = str(root_dir)
+    key = str(root_dir.resolve())
     with _get_root_lock(key):
         depths = getattr(_ROOT_LOCK_STATE, "depths", None)
         if depths is None:

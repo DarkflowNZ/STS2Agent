@@ -350,7 +350,54 @@ def cap(text: str, limit: int = MAX_GUIDANCE_CHARACTERS) -> str:
     return (window[:last_break] if last_break > 0 else window).rstrip()
 
 
-def _slice(markdown: str, mapping: dict[str, list[str]], screen: str | None) -> str:
+_REFERENCE_CACHE: dict[Path, tuple[int, str, dict[str, str], list[str]]] = {}
+_EVENT_RISK_CACHE: dict[Path, tuple[int, dict[str, tuple[dict[str, str], ...]], frozenset[str]]] = {}
+
+
+def _stat_mtime_ns(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _load_reference_cached(path: Path | None) -> tuple[str, dict[str, str], list[str]]:
+    if path is None:
+        return "", {}, []
+    mtime_ns = _stat_mtime_ns(path)
+    if mtime_ns is None:
+        _REFERENCE_CACHE.pop(path, None)
+        return "", {}, []
+    cached = _REFERENCE_CACHE.get(path)
+    if cached is not None and cached[0] == mtime_ns:
+        return cached[1], cached[2], cached[3]
+    text = path.read_text(encoding="utf-8")
+    parsed_sections = sections(text)
+    parsed_headings = headings(text)
+    _REFERENCE_CACHE[path] = (mtime_ns, text, parsed_sections, parsed_headings)
+    return text, parsed_sections, parsed_headings
+
+
+def _load_event_risk_cached(path: Path) -> tuple[dict[str, tuple[dict[str, str], ...]], frozenset[str]]:
+    mtime_ns = _stat_mtime_ns(path)
+    if mtime_ns is None:
+        _EVENT_RISK_CACHE.pop(path, None)
+        return {}, frozenset()
+    cached = _EVENT_RISK_CACHE.get(path)
+    if cached is not None and cached[0] == mtime_ns:
+        return cached[1], cached[2]
+    index, ambiguous = parse_event_option_index(path.read_text(encoding="utf-8"))
+    _EVENT_RISK_CACHE[path] = (mtime_ns, index, ambiguous)
+    return index, ambiguous
+
+
+def _slice(
+    markdown: str,
+    mapping: dict[str, list[str]],
+    screen: str | None,
+    *,
+    available: dict[str, str] | None = None,
+) -> str:
     """The listed sections for one screen, or an empty string when it has none.
 
     Shared by both references so the two cannot drift on the mechanics that matter: the headings are
@@ -363,7 +410,8 @@ def _slice(markdown: str, mapping: dict[str, list[str]], screen: str | None) -> 
     if not wanted:
         return ""
 
-    available = sections(markdown)
+    if available is None:
+        available = sections(markdown)
     pieces = []
     for heading in wanted:
         body = available.get(heading)
@@ -494,7 +542,7 @@ def event_option_risk(root: Path | None, event_id: str | None) -> list[dict[str,
     if not path.is_file():
         return []
 
-    index, ambiguous = parse_event_option_index(path.read_text(encoding="utf-8"))
+    index, ambiguous = _load_event_risk_cached(path)
     canonical = canonical_event_id(event_id)
     if not canonical or canonical in ambiguous:
         return []
@@ -520,16 +568,30 @@ def scene_guidance(state: Any, root: Path | None = None) -> dict[str, Any]:
     screen = state.get("screen") if isinstance(state, dict) else None
     screen_text = screen.strip() if isinstance(screen, str) else None
 
-    strategy_markdown = _read_reference(_strategy_path(root))
-    playbook_markdown = _read_reference(_playbook_path(root))
+    strategy_markdown, strategy_sections, _ = _load_reference_cached(_strategy_path(root))
+    playbook_markdown, playbook_sections, playbook_headings = _load_reference_cached(_playbook_path(root))
 
     event_id = _event_id(state)
+
+    guidance = _slice(strategy_markdown, SCREEN_HEADINGS, screen_text, available=strategy_sections)
+    playbook = _slice(playbook_markdown, PLAYBOOK_HEADINGS, screen_text, available=playbook_sections)
+    if not playbook:
+        label = screen_text if screen_text else "unknown"
+        lines = [
+            f"No section of this playbook matches the current screen ({label}). The sections it carries are:"
+        ]
+        lines.extend(f"- {heading}" for heading in playbook_headings)
+        lines.append(
+            "Drive this screen from the shared play contract and the latest state. Use a current "
+            "action or wait result, or the next supplied state; do not assume an action sequence."
+        )
+        playbook = cap("\n".join(lines))
 
     return {
         "screen": screen_text,
         "scene": _detect_scene_from_screen(screen_text or ""),
-        "guidance": strategy_for_screen(strategy_markdown, screen_text),
-        "playbook": playbook_for_screen(playbook_markdown, screen_text),
+        "guidance": guidance,
+        "playbook": playbook,
         "event_id": event_id,
         "event_options": event_option_risk(root, event_id),
         "guidance_source": "strategy.md" if strategy_markdown else None,

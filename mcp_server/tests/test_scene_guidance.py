@@ -527,6 +527,19 @@ class SceneGuidanceTests(unittest.TestCase):
         self.assertIsNotNone(repo_root())
         self.assertEqual(REPO_ROOT, repo_root())
 
+    def test_reference_and_event_risk_cache_reuses_parsed_entries(self) -> None:
+        from unittest.mock import patch
+        from sts2_mcp import scene_guidance as sg
+
+        sg._REFERENCE_CACHE.clear()
+        sg._EVENT_RISK_CACHE.clear()
+        with patch.object(sg, "parse_event_option_index", wraps=sg.parse_event_option_index) as parse_spy:
+            first = sg.scene_guidance({"screen": "EVENT", "event": {"id": "NEOW", "options": []}}, root=REPO_ROOT)
+            second = sg.scene_guidance({"screen": "EVENT", "event": {"id": "NEOW", "options": []}}, root=REPO_ROOT)
+
+        self.assertEqual(first, second)
+        self.assertEqual(parse_spy.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

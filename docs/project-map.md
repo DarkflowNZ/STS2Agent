@@ -495,6 +495,7 @@ but hasn't settled; the agent treats a run of these as a stall (`NoProgressPolic
 ## 8. Python MCP sidecar (`mcp_server/`)
 
 - `mcp_server/src/sts2_mcp/client.py` — sync `urllib` transport. Reads retry (`max_retries=2`); `POST /action` is **never** replayed (`outcome_unknown` plus one reconciliation). Timeouts: read 10 s, action 75 s (the mod's longest wait is 60 s). SSE `iter_events`/`wait_for_event`. Non-action read transport errors keep their raw exception types (pinned by `test_action_replay_safety.py`). Line budget 700.
+- `mcp_server/src/sts2_mcp/http_pool.py` — thread-safe HTTP/1.1 keep-alive connection pool for unpatched loopback reads (falls back cleanly to `urllib.request.urlopen` for action POSTs and patched tests).
 - `mcp_server/src/sts2_mcp/envelope.py` — `Sts2ApiError`; `parse` is lenient (reads), `parse_strict` is strict (`POST /action`).
 - `mcp_server/src/sts2_mcp/client_actions.py` — one wrapper per mod action → `execute_action(name, **fields)`.
 - `mcp_server/src/sts2_mcp/server.py` — FastMCP registration and profiles (`guided` default, `layered`, `full`; debug tools only with `STS2_ENABLE_DEBUG_ACTIONS=1`), `act`, `wait_until_actionable`.

@@ -6,7 +6,6 @@ rather than dropped unconditionally on frame 1) and `STS2AIAgent/Server/McpState
 
 from __future__ import annotations
 
-from copy import deepcopy
 import hashlib
 import json
 import threading
@@ -80,6 +79,129 @@ def _canonical_hash(value: Any) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest().upper()
 
 
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _apply_combat_dynamic_noise(combat: dict[str, Any]) -> None:
+    """Mirror `PromptStateDiet.ApplyCombatDynamicNoise` on a shallow-copied combat dict."""
+    risks = combat.get("lethal_risks")
+    if isinstance(risks, list) and len(risks) == 0:
+        combat.pop("lethal_risks", None)
+    exhaust = combat.get("exhaust")
+    if isinstance(exhaust, list) and len(exhaust) == 0:
+        combat.pop("exhaust", None)
+
+    player = combat.get("player")
+    if isinstance(player, dict):
+        new_player = dict(player)
+        arrows = new_player.get("arrows")
+        if not isinstance(arrows, list) or len(arrows) == 0:
+            new_player.pop("arrows", None)
+            avail = new_player.get("available_arrows")
+            if _is_int(avail) and avail == 0:
+                new_player.pop("available_arrows", None)
+        if "melody" in new_player and new_player["melody"] is None:
+            new_player.pop("melody", None)
+        for arr_key in ("orbs", "pets", "powers"):
+            val = new_player.get(arr_key)
+            if isinstance(val, list) and len(val) == 0:
+                new_player.pop(arr_key, None)
+        if new_player.get("pet_missing") is False:
+            new_player.pop("pet_missing", None)
+        for zero_key in ("stars", "focus"):
+            val = new_player.get(zero_key)
+            if _is_int(val) and val == 0:
+                new_player.pop(zero_key, None)
+        combat["player"] = new_player
+
+    enemies = combat.get("enemies")
+    if isinstance(enemies, list):
+        new_enemies: list[Any] = []
+        for enemy in enemies:
+            if not isinstance(enemy, dict):
+                new_enemies.append(enemy)
+                continue
+            new_enemy = dict(enemy)
+            new_enemy.pop("base_max_hp", None)
+            epowers = new_enemy.get("powers")
+            if isinstance(epowers, list) and len(epowers) == 0:
+                new_enemy.pop("powers", None)
+            if new_enemy.get("alive") is False:
+                for dead_key in ("intents", "intent", "move_id", "powers", "block"):
+                    new_enemy.pop(dead_key, None)
+                new_enemies.append(new_enemy)
+                continue
+            intents = new_enemy.get("intents")
+            if isinstance(intents, list):
+                new_intents: list[Any] = []
+                for intent in intents:
+                    if not isinstance(intent, dict):
+                        new_intents.append(intent)
+                        continue
+                    new_intent = dict(intent)
+                    for null_key in ("damage", "hits", "total_damage"):
+                        if null_key in new_intent and new_intent[null_key] is None:
+                            new_intent.pop(null_key, None)
+                    if "label" in new_intent and _carries_nothing(new_intent["label"]):
+                        new_intent.pop("label", None)
+                    if "status_card_count" in new_intent:
+                        scc = new_intent["status_card_count"]
+                        if scc is None or (_is_int(scc) and scc == 0):
+                            new_intent.pop("status_card_count", None)
+                    new_intents.append(new_intent)
+                new_enemy["intents"] = new_intents
+            new_enemies.append(new_enemy)
+        combat["enemies"] = new_enemies
+
+
+def _apply_hand_cid_only(state: dict[str, Any]) -> None:
+    """Mirror `PromptStateDiet.ApplyHandCidOnly` after `turn_plan` index resolution."""
+    combat = state.get("combat")
+    if not isinstance(combat, dict):
+        return
+    hand = combat.get("hand")
+    if not isinstance(hand, list) or len(hand) == 0:
+        return
+    for card in hand:
+        if not isinstance(card, dict):
+            return
+        cid = card.get("cid")
+        if not (_is_int(cid) and cid >= 0):
+            return
+
+    new_combat = dict(combat)
+    new_combat["hand"] = [{k: v for k, v in card.items() if k != "i"} for card in hand]
+
+    threat = new_combat.get("threat")
+    if isinstance(threat, dict):
+        new_threat = dict(threat)
+        max_block = new_threat.get("max_block")
+        if isinstance(max_block, dict) and "cids" in max_block and "cards" in max_block:
+            new_threat["max_block"] = {k: v for k, v in max_block.items() if k != "cards"}
+        kill_options = new_threat.get("kill_options")
+        if isinstance(kill_options, list):
+            new_threat["kill_options"] = [
+                {k: v for k, v in opt.items() if k != "cards"}
+                if isinstance(opt, dict) and "cids" in opt and "cards" in opt
+                else opt
+                for opt in kill_options
+            ]
+        new_combat["threat"] = new_threat
+
+    state["combat"] = new_combat
+
+
+def _clone_for_dedup(state: dict[str, Any]) -> dict[str, Any]:
+    """Shallow-copy only the dict containers mutated by `_dedup_state_unlocked`."""
+    working = dict(state)
+    for key in ("run", "combat", "glossary"):
+        val = working.get(key)
+        if isinstance(val, dict):
+            working[key] = dict(val)
+    return working
+
+
 def slim_compact_state(state: Any) -> Any:
     """Stateless intra-frame projection matching `McpStateSlimmer.SlimCompactState`."""
     if not isinstance(state, dict) or _is_raw_fallback(state):
@@ -144,6 +266,7 @@ def slim_compact_state(state: Any) -> Any:
                         slim_card[k] = v
                 slim_hand.append(slim_card)
             new_combat["hand"] = slim_hand
+        _apply_combat_dynamic_noise(new_combat)
         out["combat"] = new_combat
 
     return out
@@ -179,7 +302,7 @@ class SessionStateDedup:
         slimmed = slim_compact_state(state)
         if not isinstance(slimmed, dict) or _is_raw_fallback(slimmed):
             return slimmed
-        working = deepcopy(slimmed)
+        working = _clone_for_dedup(slimmed)
         with self._lock:
             self._dedup_state_unlocked(working, full_state=full_state)
         return working
@@ -248,7 +371,7 @@ class SessionStateDedup:
         with self._lock:
             state = out.get("state")
             if isinstance(state, dict) and not _is_raw_fallback(state):
-                slim_state = deepcopy(slim_compact_state(state))
+                slim_state = _clone_for_dedup(slim_compact_state(state))
                 self._dedup_state_unlocked(slim_state, full_state=False)
                 out["state"] = slim_state
 
@@ -266,6 +389,7 @@ class SessionStateDedup:
         return out
 
     def _dedup_state_unlocked(self, state: dict[str, Any], *, full_state: bool) -> None:
+        _apply_hand_cid_only(state)
         run_scope = self._read_run_scope(state)
         if run_scope is None:
             self._reset_run_unlocked()

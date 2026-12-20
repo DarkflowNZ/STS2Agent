@@ -141,10 +141,10 @@ def _native_tool_names(source_root: Path) -> set[str]:
 
 _NATIVE_MEMBER = re.compile(
     r"(?m)^    (?:private|internal|public|protected)\s+(?:static\s+)?(?:async\s+)?"
-    r"[\w<>\[\],\s\.\?]+?\s+(\w+)\s*\("
+    r"[\w<>\[\]\(\),\s\.\?]+?\s+(\w+)\s*\("
 )
 _CASE_MARKER = re.compile(r'^[ \t]*(?:case\s+"([^"]+)"|default)[ \t]*:', re.MULTILINE)
-_READ_ARGUMENT = re.compile(r'Read(?:String|Int|Object|Bool|Array)\(\s*arguments\s*,\s*"([^"]+)"\s*\)')
+_READ_ARGUMENT = re.compile(r'Read(?:String|Int|Long|UInt|Object|Bool|Array)\(\s*arguments\s*,\s*"([^"]+)"\s*\)')
 _READ_TIMEOUT_CALL = re.compile(r'ReadTimeoutSeconds\(\s*arguments\s*(?:,\s*"([^"]+)")?\s*\)')
 _TRY_GET_PROPERTY = re.compile(r'TryGetProperty\(\s*"([^"]+)"')
 _HELPER_CALL = re.compile(r"\b(\w+Async)\s*\(\s*arguments")

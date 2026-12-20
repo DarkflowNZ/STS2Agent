@@ -225,7 +225,6 @@ for item in mod_list:
     if isinstance(item, dict) and item.get("id") == "STS2AIAgent":
         item["is_enabled"] = True
         found = True
-        break
 if not found:
     mod_list.append(agent)
 
@@ -272,7 +271,7 @@ sts2_initialize_isolated_client_settings() {
   fi
 
   if [[ -f "$settings_path" ]] && [[ -s "$settings_path" ]]; then
-    if sts2_patch_isolated_settings_file "$settings_path"; then
+    if sts2_patch_isolated_settings_file "$settings_path" && sts2_settings_agent_ready "$settings_path"; then
       echo "[start-game-session] patched isolated settings for clientId $client_id"
       return 0
     fi
@@ -294,7 +293,7 @@ sts2_initialize_isolated_client_settings() {
 
   if [[ -n "$template" && -f "$template" ]]; then
     cp -f "$template" "$settings_path"
-    if sts2_patch_isolated_settings_file "$settings_path"; then
+    if sts2_patch_isolated_settings_file "$settings_path" && sts2_settings_agent_ready "$settings_path"; then
       echo "[start-game-session] seeded isolated settings for clientId $client_id from steam template"
       return 0
     fi
