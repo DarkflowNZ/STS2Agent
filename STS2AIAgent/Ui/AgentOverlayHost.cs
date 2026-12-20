@@ -26,7 +26,25 @@ internal sealed partial class AgentOverlayHost
     private bool _hotkeyWasDown;
     private string? _hotkeyName;
     private Key _hotkey = Key.F8;
-    private int _tickCount;
+    private int _refreshScheduled;
+    private string? _lastChatCacheKey;
+    private string? _lastDecisionCacheKey;
+    private string? _lastTeamChatCacheKey;
+    private string? _lastChatHistoryHead;
+    private string? _lastChatHistoryTail;
+    private string? _lastChatLiveThought;
+    private string? _lastTeamHistoryTail;
+
+    private void InvalidateLogCaches()
+    {
+        _lastChatCacheKey = null;
+        _lastDecisionCacheKey = null;
+        _lastTeamChatCacheKey = null;
+        _lastChatHistoryHead = null;
+        _lastChatHistoryTail = null;
+        _lastChatLiveThought = null;
+        _lastTeamHistoryTail = null;
+    }
 
     /// <summary>Failure messages already logged, so a check that fails on every tick logs once.</summary>
     private static readonly HashSet<string> WarnedOnce = new(StringComparer.Ordinal);
@@ -114,17 +132,17 @@ internal sealed partial class AgentOverlayHost
     private Button? _settingsResetStatsButton;
 
     // Play-mode and companion-Jev state stays with the host. The play-control partial only writes it.
-    private bool _playModeSwitching;
-    private string? _modeSwitchNotice;
+    private volatile bool _playModeSwitching;
+    private volatile string? _modeSwitchNotice;
     private Label? _modeSwitchStatus;
-    private string? _companionSettingsNotice;
+    private volatile string? _companionSettingsNotice;
     private Label? _companionSettingsStatus;
-    private bool _companionSettingsSyncing;
+    private volatile bool _companionSettingsSyncing;
     private readonly CompanionSettingsSynchronizer _companionSettingsSynchronizer = new();
-    private bool _companionJevRefreshing;
+    private volatile bool _companionJevRefreshing;
     private long _companionJevAtMs;
-    private CompanionJevSnapshot? _companionJev;
-    private CompanionConnection? _companionJevSource;
+    private volatile CompanionJevSnapshot? _companionJev;
+    private volatile CompanionConnection? _companionJevSource;
     private Label? _jevDanger;
     private Label? _jevLatency;
     private Label? _jevFallbackRate;
@@ -149,7 +167,8 @@ internal sealed partial class AgentOverlayHost
 
     public static void Uninstall()
     {
-        if (_instance == null)
+        var instance = Interlocked.Exchange(ref _instance, null);
+        if (instance == null)
         {
             return;
         }
@@ -157,10 +176,27 @@ internal sealed partial class AgentOverlayHost
         ScreenshotService.BeginCapture = null;
         ScreenshotService.EndCapture = null;
         ScreenshotService.OverlayVisibleProbe = null;
-        AgentRuntime.Instance.Changed -= _instance.OnRuntimeChanged;
-        _instance._modelTestCancellation?.Cancel();
-        _instance.TearDown();
-        _instance = null;
+        AgentRuntime.Instance.Changed -= instance.OnRuntimeChanged;
+        AgentRuntime.Instance.Changed -= instance.OnRunSummaryRuntimeChanged;
+        if (instance._languageHooked)
+        {
+            instance._languageHooked = false;
+            Loc.LanguageChanged -= instance.OnLanguageChanged;
+        }
+
+        try
+        {
+            instance._modelTestCancellation?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        // AppDomain.ProcessExit runs off the game thread: never touch Godot nodes there.
+        if (GameThread.IsCurrentThread)
+        {
+            instance.TearDown();
+        }
     }
 
     /// <summary>
@@ -169,44 +205,55 @@ internal sealed partial class AgentOverlayHost
     /// </summary>
     private static bool IsPanelVisible()
     {
-        return _instance?._panel?.Visible == true || _instance?._hud?.Visible == true || _instance?._edgeTab?.Visible == true;
+        var instance = _instance;
+        if (instance == null)
+        {
+            return false;
+        }
+
+        return (instance._panel != null && GodotObject.IsInstanceValid(instance._panel) && instance._panel.Visible)
+            || (instance._hud != null && GodotObject.IsInstanceValid(instance._hud) && instance._hud.Visible)
+            || (instance._edgeTab != null && GodotObject.IsInstanceValid(instance._edgeTab) && instance._edgeTab.Visible);
     }
 
     private static void HideForCapture()
     {
-        if (_instance == null || _instance._captureHidden) return;
-        _instance._capturePanelWasVisible = _instance._panel?.Visible == true;
-        _instance._captureEdgeWasVisible = _instance._edgeTab?.Visible == true;
-        _instance._captureHidden = true;
-        if (_instance._panel != null) _instance._panel.Visible = false;
-        if (_instance._hud != null) _instance._hud.Visible = false;
-        if (_instance._edgeTab != null)
+        var instance = _instance;
+        if (instance == null || instance._captureHidden) return;
+        instance._capturePanelWasVisible = instance._panel != null && GodotObject.IsInstanceValid(instance._panel) && instance._panel.Visible;
+        instance._captureEdgeWasVisible = instance._edgeTab != null && GodotObject.IsInstanceValid(instance._edgeTab) && instance._edgeTab.Visible;
+        instance._captureHidden = true;
+        instance._placement?.CancelDrag();
+        if (instance._panel != null && GodotObject.IsInstanceValid(instance._panel)) instance._panel.Visible = false;
+        if (instance._hud != null && GodotObject.IsInstanceValid(instance._hud)) instance._hud.Visible = false;
+        if (instance._edgeTab != null && GodotObject.IsInstanceValid(instance._edgeTab))
         {
-            _instance._edgeTab.Visible = false;
+            instance._edgeTab.Visible = false;
         }
     }
 
     private static void RestoreAfterCapture()
     {
-        if (_instance == null || !_instance._captureHidden)
+        var instance = _instance;
+        if (instance == null || !instance._captureHidden)
         {
             return;
         }
 
-        _instance._captureHidden = false;
+        instance._captureHidden = false;
         // The window can be rebuilt while a capture is in flight (a theme or language change rebuilds
         // the whole tree). The new panel was built from the saved visibility, so touching a node that
         // is no longer in the tree would only put the panel back on a detached subtree.
-        if (_instance._panel is { } panel && panel.IsInsideTree())
+        if (instance._panel is { } panel && GodotObject.IsInstanceValid(panel) && panel.IsInsideTree())
         {
-            panel.Visible = _instance._capturePanelWasVisible;
+            panel.Visible = instance._capturePanelWasVisible;
         }
 
-        if (_instance._edgeTab is { } edgeTab && edgeTab.IsInsideTree())
+        if (instance._edgeTab is { } edgeTab && GodotObject.IsInstanceValid(edgeTab) && edgeTab.IsInsideTree())
         {
-            edgeTab.Visible = _instance._captureEdgeWasVisible;
+            edgeTab.Visible = instance._captureEdgeWasVisible;
         }
-        _instance.RefreshHud();
+        instance.RefreshHud();
     }
 
     private void TryBuildOrRetry()
@@ -409,6 +456,7 @@ internal sealed partial class AgentOverlayHost
         if (_panel.Visible)
         {
             FlushSettingsIfDirty();
+            _placement?.CancelDrag();
         }
 
         _panel.Visible = !_panel.Visible;
@@ -477,17 +525,63 @@ internal sealed partial class AgentOverlayHost
         }
     }
 
+    private void PostToGameThread(Action action)
+    {
+        try
+        {
+            var task = GameThread.InvokeAsync(() =>
+            {
+                try
+                {
+                    action();
+                }
+                catch (Exception ex)
+                {
+                    WarnOnce("overlay marshalled callback failed", ex);
+                }
+            });
+            _ = task.ContinueWith(
+                t => { if (t.Exception != null) WarnOnce("overlay game-thread post failed", t.Exception.GetBaseException()); },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,
+                TaskScheduler.Default);
+        }
+        catch (InvalidOperationException)
+        {
+            // Game loop is shutting down or not initialized yet.
+        }
+    }
+
     /// <summary>
-    /// The runtime's own change notification, marshalled onto the game thread: it can be raised from
-    /// a model callback or an HTTP request thread, and every control it repaints belongs to the game.
+    /// The runtime's own change notification, coalesced and marshalled onto the game thread: it can
+    /// be raised from a model callback, an HTTP request thread, or synchronously mid-save, and every
+    /// control it repaints belongs to the game.
     /// </summary>
     private void OnRuntimeChanged()
     {
-        _ = GameThread.InvokeAsync(() =>
+        if (Interlocked.Exchange(ref _refreshScheduled, 1) != 0)
         {
+            return;
+        }
+
+        void Run()
+        {
+            Interlocked.Exchange(ref _refreshScheduled, 0);
             RefreshHud();
-            if (_panel?.Visible == true) RefreshDynamic();
-        });
+            if (_panel != null && GodotObject.IsInstanceValid(_panel) && _panel.Visible)
+            {
+                RefreshDynamic();
+            }
+        }
+
+        if (GameThread.IsCurrentThread)
+        {
+            // Defer even on the game thread to break synchronous re-entrancy mid-PersistHarvested().
+            Callable.From(Run).CallDeferred();
+            return;
+        }
+
+        PostToGameThread(Run);
     }
 
     private void OnProcessFrame()
@@ -518,13 +612,7 @@ internal sealed partial class AgentOverlayHost
         if (now - _lastRefreshMs > 800)
         {
             _lastRefreshMs = now;
-            // The overflow sentinel walks the whole visible tree; every few seconds is plenty for a
-            // diagnostic that only logs when the offender count changes.
-            if (_tickCount++ % 4 == 0 && _panel != null && _contentColumn != null)
-            {
-                _overflow.Report(_panel, _contentColumn, _tab);
-            }
-            if (_panel?.Visible == true)
+            if (_panel != null && GodotObject.IsInstanceValid(_panel) && _panel.Visible)
             {
                 if (IsTabVisible(OverlayTabCatalog.Play) && _playSummary != null)
                 {
@@ -562,13 +650,13 @@ internal sealed partial class AgentOverlayHost
                     if (coopMode)
                     {
                         RefreshTeamQuickTargets();
-                    }
-                    // Cached inside the runtime and throttled there: this runs on the game thread, so
-                    // it asks for a refresh and renders whatever the last one produced.
-                    AgentRuntime.Instance.RequestTeammateStatusRefresh();
-                    if (_teammateLive != null)
-                    {
-                        _teammateLive.Text = TeammateLiveText();
+                        // Cached inside the runtime and throttled there: only poll teammate status
+                        // while co-op mode is active.
+                        AgentRuntime.Instance.RequestTeammateStatusRefresh();
+                        if (_teammateLive != null)
+                        {
+                            _teammateLive.Text = TeammateLiveText();
+                        }
                     }
 
                     RefreshDecisionPage(AgentRuntime.Instance.PlayerFacing());
@@ -593,9 +681,8 @@ internal sealed partial class AgentOverlayHost
 
     private void TearDown()
     {
-        FlushSettingsIfDirty();
+        FlushSettingsOnly();
         AgentRuntime.Instance.Changed -= OnRunSummaryRuntimeChanged;
-        _runSummaryCard = null;
 
         if (_languageHooked)
         {
@@ -603,29 +690,27 @@ internal sealed partial class AgentOverlayHost
             Loc.LanguageChanged -= OnLanguageChanged;
         }
 
-        if (_dragHandle != null)
+        if (_dragHandle != null && GodotObject.IsInstanceValid(_dragHandle))
         {
             _dragHandle.GuiInput -= OnDragHandleGuiInput;
         }
 
-        if (_layer != null)
+        if (_layer != null && GodotObject.IsInstanceValid(_layer))
         {
             _layer.TreeEntered -= OnOverlayEnteredTree;
         }
 
-        if (_tree != null)
+        if (_tree != null && GodotObject.IsInstanceValid(_tree))
         {
             _tree.ProcessFrame -= OnProcessFrame;
         }
 
         RemoveHud();
-        _layer?.QueueFree();
-        _layer = null;
-        _host = null;
-        _panel = null;
-        _placement = null;
-        _dragHandle = null;
-        _tree = null;
+        if (_layer != null && GodotObject.IsInstanceValid(_layer))
+        {
+            _layer.QueueFree();
+        }
+        ClearControlReferences();
     }
 
     private void HookLanguageChanges()
@@ -642,7 +727,7 @@ internal sealed partial class AgentOverlayHost
     private void OnLanguageChanged()
     {
         // The game can raise this from its own thread; the overlay must be rebuilt on the game thread.
-        _ = GameThread.InvokeAsync(RebuildInPlace);
+        PostToGameThread(RebuildInPlace);
     }
 
     /// <summary>
@@ -657,25 +742,33 @@ internal sealed partial class AgentOverlayHost
     private void RebuildInPlace()
     {
         // Keep the window where the player left it instead of flashing closed or jumping to chat.
-        var hadPanel = _panel != null;
+        var hadPanel = _panel != null && GodotObject.IsInstanceValid(_panel);
         // A capture in flight hid the panel; the player still had it open. Keep the new panel hidden
         // until that capture's restore shows it, instead of flashing it into the frame being read.
-        var wasVisible = (_panel?.Visible ?? false) || (_captureHidden && _capturePanelWasVisible);
+        var wasVisible = (hadPanel && _panel!.Visible) || (_captureHidden && _capturePanelWasVisible);
         var tab = _tab;
         // Half-typed messages survive the rebuild; the controls holding them are about to be freed.
+        if (_chatInput != null && !GodotObject.IsInstanceValid(_chatInput)) _chatInput = null;
+        if (_teamInput != null && !GodotObject.IsInstanceValid(_teamInput)) _teamInput = null;
         var chatDraft = _chatInput?.Text ?? string.Empty;
         var teamDraft = _teamInput?.Text ?? string.Empty;
         TearDown();
         TryBuildOrRetry();
-        if (hadPanel && _panel != null)
+        if (_panel == null || !GodotObject.IsInstanceValid(_panel))
         {
-            _panel.Visible = wasVisible && !_captureHidden;
-            if (_captureHidden && _edgeTab != null) _edgeTab.Visible = false;
+            return;
         }
 
-        if (_chatInput != null) _chatInput.Text = chatDraft;
-        if (_teamInput != null) _teamInput.Text = teamDraft;
+        if (hadPanel)
+        {
+            _panel.Visible = wasVisible && !_captureHidden;
+            if (_captureHidden && _edgeTab != null && GodotObject.IsInstanceValid(_edgeTab)) _edgeTab.Visible = false;
+        }
+
+        if (_chatInput != null && GodotObject.IsInstanceValid(_chatInput)) _chatInput.Text = chatDraft;
+        if (_teamInput != null && GodotObject.IsInstanceValid(_teamInput)) _teamInput.Text = teamDraft;
         ShowTab(tab);
+        ReportOverflowIfReady();
     }
 
     private void OnDragHandleGuiInput(InputEvent evt)

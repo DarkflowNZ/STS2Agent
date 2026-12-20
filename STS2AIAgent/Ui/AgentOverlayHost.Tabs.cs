@@ -98,6 +98,7 @@ internal sealed partial class AgentOverlayHost
         // The play page's content (conversation, decision log, Jev panel) changes with nothing to
         // subscribe to; re-read it whenever this tab comes into view.
         if (OverlayTabCatalog.RefreshesOnShow(tab)) RefreshDynamic();
+        ReportOverflowIfReady();
     }
 
     /// <summary>

@@ -13,6 +13,30 @@ namespace STS2AIAgent.Ui;
 /// </remarks>
 internal static partial class UiFactory
 {
+    private static readonly Dictionary<string, StyleBoxFlat> StyleBoxCache = new(StringComparer.Ordinal);
+    private static readonly StyleBoxEmpty SharedEmptyBox = new();
+
+    private static void ClearStyleCache() => StyleBoxCache.Clear();
+
+    private static StyleBoxFlat CachedBox(string key, Func<StyleBoxFlat> factory)
+    {
+        var fullKey = _palette.Id + "|" + key;
+        if (!StyleBoxCache.TryGetValue(fullKey, out var box))
+        {
+            box = factory();
+            StyleBoxCache[fullKey] = box;
+        }
+
+        return box;
+    }
+
+    /// <summary>Updates a button's semantic kind and repaints it in the active palette.</summary>
+    public static void SetButtonKind(Button button, ButtonKind kind)
+    {
+        button.SetMeta(MetaKind, (int)kind);
+        ApplyButtonTheme(button, kind);
+    }
+
     /// <summary>
     /// The theme picker: one tile per preset, each drawn as the palette it selects.
     /// </summary>
@@ -108,7 +132,8 @@ internal static partial class UiFactory
 
     /// <summary>A field: a well with a hairline that turns accent on focus.</summary>
     private static StyleBoxFlat FieldStyle(bool focused) =>
-        Box(Inset, focused ? ToGodot(_palette.Accent) : Veil(0.10f), RadiusControl, padX: SpaceSm + 2, padY: ControlPadY);
+        CachedBox(focused ? "field:focus" : "field:normal", () =>
+            Box(Inset, focused ? ToGodot(_palette.Accent) : Veil(0.10f), RadiusControl, padX: SpaceSm + 2, padY: ControlPadY));
 
     private static void ApplyLineTheme(LineEdit edit)
     {
@@ -152,7 +177,7 @@ internal static partial class UiFactory
         box.AddThemeColorOverride("font_pressed_color", text);
         box.AddThemeColorOverride("font_hover_pressed_color", text);
         box.AddThemeColorOverride("font_disabled_color", ToGodot(_palette.Muted));
-        box.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        box.AddThemeStyleboxOverride("focus", SharedEmptyBox);
     }
 
     public static OptionButton Combo()
@@ -184,11 +209,11 @@ internal static partial class UiFactory
         combo.AddThemeColorOverride("font_hover_pressed_color", text);
         combo.AddThemeColorOverride("font_disabled_color", ToGodot(_palette.Muted));
         combo.AddThemeStyleboxOverride("normal", FieldStyle(focused: false));
-        combo.AddThemeStyleboxOverride("hover", Box(Inset, Veil(0.24f), RadiusControl, padX: SpaceSm + 2, padY: ControlPadY));
+        combo.AddThemeStyleboxOverride("hover", CachedBox("combo:hover", () => Box(Inset, Veil(0.24f), RadiusControl, padX: SpaceSm + 2, padY: ControlPadY)));
         combo.AddThemeStyleboxOverride("pressed", FieldStyle(focused: true));
         combo.AddThemeStyleboxOverride("hover_pressed", FieldStyle(focused: true));
-        combo.AddThemeStyleboxOverride("disabled", Box(Veil(0.04f), new Color(0, 0, 0, 0), RadiusControl, borderWidth: 0, padX: SpaceSm + 2, padY: ControlPadY));
-        combo.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        combo.AddThemeStyleboxOverride("disabled", CachedBox("combo:disabled", () => Box(Veil(0.04f), new Color(0, 0, 0, 0), RadiusControl, borderWidth: 0, padX: SpaceSm + 2, padY: ControlPadY)));
+        combo.AddThemeStyleboxOverride("focus", SharedEmptyBox);
     }
 
     public static TextEdit Multiline(string text = "", int minHeight = 72)

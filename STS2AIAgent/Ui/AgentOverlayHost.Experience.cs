@@ -30,6 +30,7 @@ internal sealed partial class AgentOverlayHost
     private Button? _economyPresetButton;
     private Button? _balancedPresetButton;
     private Button? _pushPresetButton;
+    private bool _preferencesDirty;
 
     private Control BuildExperienceCard(AgentSettings settings, string? preservedPreferencesDraft = null)
     {
@@ -100,7 +101,7 @@ internal sealed partial class AgentOverlayHost
         UpdatePreferencesCounter(initialPreferences);
         prefEdit.TextChanged += () =>
         {
-            MarkSettingsDirty();
+            MarkPreferencesDirty();
             UpdatePreferencesCounter(prefEdit.Text);
         };
         _playerPreferencesEdit = prefEdit;
@@ -111,20 +112,24 @@ internal sealed partial class AgentOverlayHost
             {
                 if (PersistExperience(s => s.PlayerPreferences = prefEdit.Text))
                 {
+                    _preferencesDirty = false;
                     var saved = AgentRuntime.Instance.Settings.PlayerPreferences ?? string.Empty;
                     if (!string.Equals(prefEdit.Text, saved, StringComparison.Ordinal))
                     {
                         prefEdit.Text = saved;
                     }
                     UpdatePreferencesCounter(saved);
+                    UpdateSaveStatusText();
                 }
             }, UiFactory.ButtonKind.Normal),
             UiFactory.Button(Loc.T("清空偏好"), () =>
             {
                 if (PersistExperience(s => s.PlayerPreferences = string.Empty))
                 {
+                    _preferencesDirty = false;
                     prefEdit.Text = string.Empty;
                     UpdatePreferencesCounter(string.Empty);
+                    UpdateSaveStatusText();
                 }
             }, UiFactory.ButtonKind.Ghost)));
 
@@ -148,9 +153,26 @@ internal sealed partial class AgentOverlayHost
         _playerPreferencesCounter.Text = over
             ? Loc.T("已输入 {0} / {1} 字（保存时将截断）", len, AgentSettings.MaxPlayerPreferencesLength)
             : Loc.T("已输入 {0} / {1} 字", len, AgentSettings.MaxPlayerPreferencesLength);
-        _playerPreferencesCounter.AddThemeColorOverride(
-            "font_color",
-            UiFactory.ToGodot(over ? UiFactory.Palette.Warning : UiFactory.Palette.Muted));
+        UiFactory.SetTone(_playerPreferencesCounter, over ? UiFactory.ButtonKind.Normal : null);
+    }
+
+    private void MarkPreferencesDirty()
+    {
+        if (_rebuildingSettings)
+        {
+            return;
+        }
+
+        _preferencesDirty = true;
+        UpdateSaveStatusText();
+    }
+
+    private void UpdateSaveStatusText()
+    {
+        if (_saveStatus != null && GodotObject.IsInstanceValid(_saveStatus))
+        {
+            _saveStatus.Text = _settingsDirty || _preferencesDirty ? Loc.T("未保存") : Loc.T("已保存");
+        }
     }
 
     private static string PresetButtonText(string label, bool active) => active ? "● " + label : label;
@@ -158,9 +180,24 @@ internal sealed partial class AgentOverlayHost
     private void RefreshPresetButtonLabels(AgentSettings settings)
     {
         var active = PlayStylePresetPolicy.Detect(settings);
-        if (_economyPresetButton != null) _economyPresetButton.Text = PresetButtonText(Loc.T("省钱速通"), active == PlayStylePresetPolicy.Economy);
-        if (_balancedPresetButton != null) _balancedPresetButton.Text = PresetButtonText(Loc.T("均衡游玩"), active == PlayStylePresetPolicy.Balanced);
-        if (_pushPresetButton != null) _pushPresetButton.Text = PresetButtonText(Loc.T("冲层观战"), active == PlayStylePresetPolicy.Push);
+        if (_economyPresetButton != null && GodotObject.IsInstanceValid(_economyPresetButton))
+        {
+            var on = active == PlayStylePresetPolicy.Economy;
+            _economyPresetButton.Text = PresetButtonText(Loc.T("省钱速通"), on);
+            UiFactory.SetButtonKind(_economyPresetButton, on ? UiFactory.ButtonKind.Primary : UiFactory.ButtonKind.Normal);
+        }
+        if (_balancedPresetButton != null && GodotObject.IsInstanceValid(_balancedPresetButton))
+        {
+            var on = active == PlayStylePresetPolicy.Balanced;
+            _balancedPresetButton.Text = PresetButtonText(Loc.T("均衡游玩"), on);
+            UiFactory.SetButtonKind(_balancedPresetButton, on ? UiFactory.ButtonKind.Primary : UiFactory.ButtonKind.Normal);
+        }
+        if (_pushPresetButton != null && GodotObject.IsInstanceValid(_pushPresetButton))
+        {
+            var on = active == PlayStylePresetPolicy.Push;
+            _pushPresetButton.Text = PresetButtonText(Loc.T("冲层观战"), on);
+            UiFactory.SetButtonKind(_pushPresetButton, on ? UiFactory.ButtonKind.Primary : UiFactory.ButtonKind.Normal);
+        }
     }
 
     private static int SpectatorDwellIndex(int ms) => ms switch
@@ -268,7 +305,7 @@ internal sealed partial class AgentOverlayHost
         {
             AgentRuntime.Instance.SaveSettings(settings);
             RefreshPresetButtonLabels(AgentRuntime.Instance.Settings);
-            if (_saveStatus != null) _saveStatus.Text = Loc.T(_settingsDirty ? "未保存" : "已保存");
+            UpdateSaveStatusText();
             // Keep an already-running AI teammate in sync with updated play/preset/preference settings.
             _ = SaveSettingsAndSyncJevAsync();
             return true;

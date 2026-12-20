@@ -70,8 +70,10 @@ internal sealed class RichLog
 
         // The tracked flag rather than a fresh reading: a hidden or not-yet-laid-out label reports a
         // scroll range that says nothing about where the reader left it.
+        var bar = Label.GetVScrollBar();
         var atEdge = _atEdge;
-        var offset = Label.GetVScrollBar().Value;
+        var offset = bar.Value;
+        var oldMax = bar.MaxValue;
 
         if (change == RichLogChange.Append)
         {
@@ -87,13 +89,14 @@ internal sealed class RichLog
             // Appending below the view moves nothing; only a reader parked at the bottom follows.
             if (_anchor == LogAnchor.Bottom && atEdge)
             {
-                Callable.From(() => Settle(true, offset)).CallDeferred();
+                Callable.From(() => Settle(true, offset, oldMax)).CallDeferred();
             }
 
             return;
         }
 
-        // The clear resets the bar to zero; that is not the reader scrolling.
+        // Preserve streaming tail update and top-anchor scroll math. Note: clear resets the bar to
+        // zero synchronously while _settling is true, so OnScrolled ignores it until Settle runs.
         _settling = true;
         Label.Clear();
         _shown.Clear();
@@ -108,7 +111,7 @@ internal sealed class RichLog
 
         // Deferred: the text appended this frame has not been laid out, so the bar's range still
         // describes the old content.
-        Callable.From(() => Settle(atEdge, offset)).CallDeferred();
+        Callable.From(() => Settle(atEdge, offset, oldMax)).CallDeferred();
     }
 
     /// <summary>Forgets what is shown, so the next <see cref="Show"/> redraws in full.</summary>
@@ -117,7 +120,7 @@ internal sealed class RichLog
         _shown.Clear();
     }
 
-    private void Settle(bool toEdge, double offset)
+    private void Settle(bool toEdge, double offset, double oldMax)
     {
         if (!GodotObject.IsInstanceValid(Label) || !Label.IsInsideTree())
         {
@@ -128,7 +131,7 @@ internal sealed class RichLog
         Label.GetContentHeight();
         var bar = Label.GetVScrollBar();
         _settling = true;
-        bar.Value = toEdge ? (_anchor == LogAnchor.Bottom ? bar.MaxValue : 0) : offset;
+        bar.Value = RichLogDiff.ComputeScrollOffset(offset, oldMax, bar.MaxValue, _anchor == LogAnchor.Top, toEdge);
         _settling = false;
         _atEdge = toEdge;
     }
@@ -154,7 +157,7 @@ internal sealed class RichLog
     {
         if (_atEdge)
         {
-            Callable.From(() => Settle(true, 0)).CallDeferred();
+            Callable.From(() => Settle(true, 0, 0)).CallDeferred();
         }
     }
 }

@@ -131,6 +131,15 @@ internal sealed partial class AgentOverlayHost
         }
 
         var entries = AgentRuntime.Instance.RecentDecisions(DecisionLogView.RecentLimit);
+        var firstId = entries.Count > 0 ? entries[0].id : 0;
+        var lastId = entries.Count > 0 ? entries[^1].id : 0;
+        var cacheKey = $"{entries.Count}|{firstId}|{lastId}|{UiFactory.Palette.Id}|{Loc.Current}";
+        if (string.Equals(cacheKey, _lastDecisionCacheKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastDecisionCacheKey = cacheKey;
         if (entries.Count == 0)
         {
             _decisionLogView.Show(new[] { Muted(Loc.T("暂无决策记录。")) + "\n" });

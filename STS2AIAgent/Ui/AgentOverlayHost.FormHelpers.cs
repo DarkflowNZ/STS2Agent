@@ -30,6 +30,191 @@ internal sealed partial class AgentOverlayHost
         return items.FirstOrDefault(item => string.Equals(idOf(item), id, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Drops every Godot node reference held by the host after <see cref="TearDown"/> frees the
+    /// overlay layer, preventing post-teardown ticks, callbacks, or deferred actions from touching
+    /// disposed controls.
+    /// </summary>
+    private void ClearControlReferences()
+    {
+        _layer = null;
+        _host = null;
+        _panel = null;
+        _dragHandle = null;
+        _edgeTab = null;
+        _tree = null;
+        _placement = null;
+        _hudLayer = null;
+        _hud = null;
+        _tabRow = null;
+        _pageHost = null;
+        _contentColumn = null;
+        _settingsBody = null;
+        _settingsScroll = null;
+        _themePicker = null;
+
+        _chatLog = null;
+        _chatLogView = null;
+        _chatEmpty = null;
+        _chatInput = null;
+        _attachState = null;
+        _attachShot = null;
+        _showThinking = null;
+        _chatReplyLanguageCombo = null;
+        _chatThinkingIntensityCombo = null;
+
+        _headerStatus = null;
+        _headerStatusPill = null;
+        _headerStatusTone = null;
+        _hideButton = null;
+
+        _playModeSwitch = null;
+        _soloSection = null;
+        _coopSection = null;
+        _playStatus = null;
+        _playSummary = null;
+        _playUsage = null;
+        _playToggle = null;
+        _interceptButton = null;
+        _stepButton = null;
+        _sendButton = null;
+        _soloNext = null;
+        _soloResetButton = null;
+        _readinessBanner = null;
+        _readinessText = null;
+        _dualLayerSoloCheck = null;
+        _nonCombatOnlyCheck = null;
+        _dualLayerCoopCheck = null;
+        _jevPanel = null;
+        _jevStatus = null;
+        _jevLastChoice = null;
+        _jevProbabilities = null;
+        _jevDanger = null;
+        _jevLatency = null;
+        _jevFallbackRate = null;
+
+        _dualStatus = null;
+        _teammateLive = null;
+        _teammateLivePill = null;
+        _teammateLiveTone = null;
+        _sessionHeadline = null;
+        _sessionDetail = null;
+        _sessionNext = null;
+        _sessionConfigNotice = null;
+        _sessionToolsStatus = null;
+        _dualLaunchButton = null;
+        _dualContinueButton = null;
+        _companionChoiceToggle = null;
+        _companionMode = null;
+        _dualHint = null;
+        _teamControlRow = null;
+        _teamChat = null;
+        _teamChatView = null;
+        _teamInput = null;
+        _teamSend = null;
+        _teamStatus = null;
+        _teamControlStatus = null;
+        _teamPause = null;
+        _teamResume = null;
+        _externalAgentBox = null;
+        _externalAgentInfo = null;
+        _modeSwitchStatus = null;
+        _companionSettingsStatus = null;
+
+        _runSummaryCard = null;
+        _runSummaryLines = null;
+        _runSummaryStatus = null;
+
+        _decisionLog = null;
+        _decisionLogView = null;
+        _decisionUsage = null;
+        _decisionRunSpend = null;
+        _decisionUsageTile = null;
+        _decisionLogToggle = null;
+
+        _mcpToggle = null;
+        _mcpStatus = null;
+        _mcpUrlLabel = null;
+        _apiAddressLabel = null;
+        _mcpClientCard = null;
+        _mcpConfigEdit = null;
+        _mcpInfoBox = null;
+
+        _maxTokensEdit = null;
+        _maxRequestsEdit = null;
+        _maxOutputTokensEdit = null;
+        _proactiveChatToggle = null;
+        _proactiveToneCombo = null;
+        _conversationCombo = null;
+        _visionCombo = null;
+        _hotkeyEdit = null;
+        _llmTimeoutEdit = null;
+        _minDecisionIntervalEdit = null;
+        _saveStatus = null;
+        _conversationTest = null;
+        _playTest = null;
+        _visionTest = null;
+        _deleteWarning = null;
+        _showAdvanced = null;
+        _budgetHint = null;
+        _settingsLoadNotice = null;
+        _resetStatsButton = null;
+        _settingsResetStatsButton = null;
+        _budgetInputError = null;
+
+        _experienceCard = null;
+        _playerPreferencesEdit = null;
+        _playerPreferencesCounter = null;
+        _economyPresetButton = null;
+        _balancedPresetButton = null;
+        _pushPresetButton = null;
+
+        _jevProviderCombo = null;
+        _jevProtocolCombo = null;
+        _jevModelPicker = null;
+        _jevKeyLink = null;
+        _jevDocsLink = null;
+        _jevBaseUrlEdit = null;
+        _jevApiKeyEdit = null;
+        _jevModelEdit = null;
+        _jevThresholdEdit = null;
+        _jevTimeoutEdit = null;
+        _jevTestButton = null;
+        _jevTestStatus = null;
+
+        _quickProvider = null;
+        _quickKey = null;
+        _quickModel = null;
+        _quickUrl = null;
+        _quickBudget = null;
+        _quickModelPicker = null;
+        _quickKeyLink = null;
+        _quickTestBadge = null;
+        _footerModelTest = null;
+        _goPlayButton = null;
+        _addEndpointButton = null;
+        _addModelButton = null;
+
+        _pages.Clear();
+        _teamQuickButtons.Clear();
+        _modelTestButtons.Clear();
+        _modelTestBadges.Clear();
+        _endpointEditors.Clear();
+        _modelEditors.Clear();
+        _settingsAnchors.Clear();
+        _settingsJumpButtons.Clear();
+        InvalidateLogCaches();
+    }
+
+    private void ReportOverflowIfReady()
+    {
+        if (_panel != null && GodotObject.IsInstanceValid(_panel)
+            && _contentColumn != null && GodotObject.IsInstanceValid(_contentColumn))
+        {
+            _overflow.Report(_panel, _contentColumn, _tab);
+        }
+    }
+
     private static Control Labeled(string label, Control child)
     {
         var row = new HBoxContainer();

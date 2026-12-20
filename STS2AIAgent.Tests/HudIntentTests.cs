@@ -28,9 +28,9 @@ internal static class HudIntentTests
     public static void CaptureHidesHudEvenWithPanelHidden()
     {
         var source = AgentSourceFixture.Read("STS2AIAgent/Ui/AgentOverlayHost.cs");
-        Assert.Contains("_instance?._hud?.Visible == true", source);
-        Assert.Contains("_instance._hud.Visible = false", source);
-        Assert.Contains("panel.Visible = _instance._capturePanelWasVisible", source);
+        Assert.Contains("GodotObject.IsInstanceValid(instance._hud) && instance._hud.Visible", source);
+        Assert.Contains("instance._hud.Visible = false", source);
+        Assert.Contains("panel.Visible = instance._capturePanelWasVisible", source);
         Assert.Contains("RemoveHud();", source);
     }
 }

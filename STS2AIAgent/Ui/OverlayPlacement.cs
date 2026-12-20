@@ -36,10 +36,32 @@ internal sealed class OverlayPlacement
     /// </summary>
     public void FollowViewport()
     {
+        if (!GodotObject.IsInstanceValid(_host) || !GodotObject.IsInstanceValid(_panel))
+        {
+            _dragging = false;
+            return;
+        }
+
+        if (!_panel.Visible || (_dragging && !Input.IsMouseButtonPressed(MouseButton.Left)))
+        {
+            _dragging = false;
+        }
+
+        if (_host.Size.X < 32 || _host.Size.Y < 32)
+        {
+            return;
+        }
+
         if (_host.Size != _lastViewportSize)
         {
             Apply(keepCurrent: _lastViewportSize != Vector2.Zero);
         }
+    }
+
+    /// <summary>Clears any in-flight drag state (for example when the panel is hidden).</summary>
+    public void CancelDrag()
+    {
+        _dragging = false;
     }
 
     /// <summary>
@@ -110,6 +132,12 @@ internal sealed class OverlayPlacement
 
         if (evt is InputEventMouseMotion motion && _dragging)
         {
+            if (!_panel.Visible || !Input.IsMouseButtonPressed(MouseButton.Left))
+            {
+                _dragging = false;
+                return;
+            }
+
             Move(_panel.Position + motion.Relative);
             handle.AcceptEvent();
         }

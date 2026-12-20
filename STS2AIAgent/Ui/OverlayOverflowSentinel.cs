@@ -26,9 +26,10 @@ internal sealed class OverlayOverflowSentinel
         var limit = panel.Size.X;
         var lines = new List<string>();
         CollectWide(content, limit, lines);
-        // Log on change only: tab + offender count is the signature. The first exposure logs too
-        // (signature starts empty), so the baseline "offenders=0" still appears in the log.
-        var signature = tab + "|" + lines.Count;
+        // Log on change only: tab + offender details is the signature, so replacing one offender
+        // with another of the same count still reports. The first exposure logs too (signature starts
+        // empty), so the baseline "offenders=0" still appears in the log.
+        var signature = tab + "|" + lines.Count + "|" + string.Join(";", lines);
         if (_signature == signature)
         {
             return;

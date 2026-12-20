@@ -45,4 +45,54 @@ internal static class RichLogDiff
 
         return next.Count == shown.Count ? RichLogChange.None : RichLogChange.Append;
     }
+
+    /// <summary>
+    /// True when the list kept the exact same length and prefix and only the final entry changed
+    /// (for example a streaming <c>LiveThought</c> bubble growing in place).
+    /// </summary>
+    public static bool IsTailOnlyChange(IReadOnlyList<string> shown, IReadOnlyList<string> next)
+    {
+        if (shown.Count == 0 || shown.Count != next.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < shown.Count - 1; index++)
+        {
+            if (!string.Equals(shown[index], next[index], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return !string.Equals(shown[^1], next[^1], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Computes the scroll-bar value to restore after a log update. When a reader is parked at the
+    /// anchored edge, follow that edge. When a reader has scrolled away from a top-anchored
+    /// (newest-first) log, shift by the growth delta so they stay on the same entry as new items
+    /// are prepended at index 0.
+    /// </summary>
+    public static double ComputeScrollOffset(
+        double oldOffset,
+        double oldMax,
+        double newMax,
+        bool anchorTop,
+        bool atEdge)
+    {
+        var safeMax = Math.Max(0, newMax);
+        if (atEdge)
+        {
+            return anchorTop ? 0 : safeMax;
+        }
+
+        if (anchorTop)
+        {
+            var delta = newMax - oldMax;
+            return Math.Clamp(oldOffset + (delta > 0 ? delta : 0), 0, safeMax);
+        }
+
+        return Math.Clamp(oldOffset, 0, safeMax);
+    }
 }

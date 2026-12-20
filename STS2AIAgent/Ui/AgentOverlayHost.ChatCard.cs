@@ -236,18 +236,35 @@ internal sealed partial class AgentOverlayHost
 
         var history = AgentRuntime.Instance.History;
         var showThinking = AgentRuntime.Instance.Settings.ShowThinkingInChat;
+        var trimmed = AgentRuntime.Instance.HistoryTrimmedCount;
+        var start = Math.Max(0, history.Count - ChatTailLimit);
         if (_chatEmpty != null)
         {
             _chatEmpty.Visible = history.Count == 0;
         }
+
+        var liveThought = AgentRuntime.Instance.LiveThought;
+        var head = history.Count > start ? history[start].Text : "";
+        var tail = history.Count > 0 ? history[^1].Text : "";
+        var cacheKey = $"{trimmed}|{history.Count}|{showThinking}|{liveThought.Length}|{UiFactory.Palette.Id}|{Loc.Current}";
+        if (string.Equals(cacheKey, _lastChatCacheKey, StringComparison.Ordinal)
+            && string.Equals(head, _lastChatHistoryHead, StringComparison.Ordinal)
+            && string.Equals(tail, _lastChatHistoryTail, StringComparison.Ordinal)
+            && string.Equals(liveThought, _lastChatLiveThought, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastChatCacheKey = cacheKey;
+        _lastChatHistoryHead = head;
+        _lastChatHistoryTail = tail;
+        _lastChatLiveThought = liveThought;
 
         var entries = new List<string>(ChatTailLimit + 2);
 
         // Two windows hide earlier turns: the runtime's history cap, and this log's smaller drawn
         // tail. Saying so is the difference between a log that starts mid-sentence and one the
         // player knows is a window.
-        var trimmed = AgentRuntime.Instance.HistoryTrimmedCount;
-        var start = Math.Max(0, history.Count - ChatTailLimit);
         var omitted = trimmed + start;
         if (omitted > 0)
         {
@@ -281,7 +298,6 @@ internal sealed partial class AgentOverlayHost
         // turn records its own reasoning bubble, which is why this can never double the same thought.
         // Gated on the same switch as the recorded bubble -- the runtime already refuses to store one
         // while the switch is off, and a log that keeps a stale partial hidden is not a display either.
-        var liveThought = AgentRuntime.Instance.LiveThought;
         if (showThinking && liveThought.Length > 0)
         {
             entries.Add(FormatChatBubble(Loc.T("思考中"), UiFactory.Muted, liveThought, mutedBody: true));

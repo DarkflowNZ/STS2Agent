@@ -15,6 +15,7 @@ internal static partial class Loc
         map["模型响应较慢，可以暂停后换模型。"] = "The model is slow to respond; you can pause and choose another model.";
         map["游戏窗口可能在后台，请切回游戏并保持画面可见。"] = "The game may be in the background; bring it forward and keep it visible.";
         map["AI 正在游玩 · {0} · {1} 暂停 · {2} 打开面板"] = "AI playing · {0} · {1} pause · {2} open panel";
+        map["AI 正在游玩 · {0} · {1} 打开面板"] = "AI playing · {0} · {1} open panel";
         map["AI 已暂停 · {0} 继续 · {1} 打开面板"] = "AI paused · {0} resume · {1} open panel";
         map["即将出牌 · 按 {0} 拦截并接管 · {1} 打开面板"] = "About to play · {0} intercept & take over · {1} open panel";
         map["即将出牌 · 点面板「拦截并暂停」可接管 · {0} 打开面板"] = "About to play · click Intercept to take over · {0} open panel";

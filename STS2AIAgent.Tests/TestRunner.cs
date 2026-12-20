@@ -191,6 +191,7 @@ internal static class TestRunner
         yield return ("Settings.EndpointRemovalFallbackPlay", () => Task.Run(SettingsExperienceRegressionTests.EndpointRemovalIncludesFallbackPlayReference));
         yield return ("Settings.ModelRemovalAllRoles", () => Task.Run(SettingsExperienceRegressionTests.ModelRemovalReportsEveryRoleReference));
         yield return ("Settings.ModelRemovalUnreferenced", () => Task.Run(SettingsExperienceRegressionTests.ModelRemovalAllowsUnreferencedModel));
+        yield return ("Settings.OptionalPositiveInt", () => Task.Run(SettingsExperienceRegressionTests.OptionalPositiveIntHandlesBlankZeroValidMalformedNegativeAndMax));
         yield return ("Usage.MissingNotZero", () => Task.Run(PlayerExperienceTests.MissingUsageIsNotDisplayedAsZero));
         yield return ("Usage.JevRateCounts", () => Task.Run(PlayerExperienceTests.JevRateShowsAcceptedAndFallbackCounts));
         yield return ("Usage.SummaryKeepsUnknownAndBudgetReason", () => Task.Run(PlayerExperienceTests.UsageSummaryKeepsUnknownUnknownAndCarriesTheBudgetReason));
@@ -1082,6 +1083,8 @@ internal static class TestRunner
         yield return ("OverlayRefresh.EscapeKeepsBrackets", () => Task.Run(OverlayRefreshTests.EscapeKeepsBracketsAsWritten));
         yield return ("OverlayRefresh.ColoredEscapes", () => Task.Run(OverlayRefreshTests.ColoredEscapesItsText));
         yield return ("OverlayRefresh.RichLogDiff", () => Task.Run(OverlayRefreshTests.RichLogTouchesOnlyWhatChanged));
+        yield return ("OverlayRefresh.RichLogTailOnly", () => Task.Run(RichLogDiffTests.IsTailOnlyChangeDetectsStreamingTailUpdates));
+        yield return ("OverlayRefresh.RichLogTopAnchorScroll", () => Task.Run(RichLogDiffTests.ComputeScrollOffsetPreservesTopAnchorOnPrepend));
         yield return ("OverlayRefresh.ThresholdLocale", () => Task.Run(OverlayRefreshTests.ThresholdIgnoresTheSystemLocale));
         yield return ("OverlayRefresh.LiveViewsUnchanged", () => Task.Run(OverlayRefreshTests.LiveViewsAreNotRedrawnWhenNothingChanged));
         yield return ("OverlayRefresh.ThemeKeepsSelectedTab", () => Task.Run(OverlayRefreshTests.ThemeRepaintKeepsTheSelectedTab));

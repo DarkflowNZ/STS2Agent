@@ -1,6 +1,7 @@
 using Godot;
 using STS2AIAgent.Agent;
 using STS2AIAgent.Config;
+using STS2AIAgent.Game;
 using STS2AIAgent.Localization;
 
 namespace STS2AIAgent.Ui;
@@ -244,21 +245,30 @@ internal sealed partial class AgentOverlayHost
         // Only a test that ran to the end offers the jump; a cancelled or crashed retest of a model that
         // was already verified did not just pass anything.
         _offerGoPlay = completed && FirstRunSetup.Evaluate(AgentRuntime.Instance.Settings).ReadyToInvite;
-        if (_panel == null || !_panel.IsInsideTree()) return;
-        // A rebuild redraws every badge and the first-run lines, but it also resets every editor to
-        // the saved settings. Edits typed while the test ran (it can take 45 seconds) would be lost,
-        // so a form with unsaved changes only has its badges updated in place.
-        if (_settingsDirty)
+        try
         {
-            RefreshModelTestBadges();
-        }
-        else
-        {
-            RebuildSettingsForm();
-        }
+            await GameThread.InvokeAsync(() =>
+            {
+                if (_panel == null || !GodotObject.IsInstanceValid(_panel) || !_panel.IsInsideTree()) return;
+                // A rebuild redraws every badge and the first-run lines, but it also resets every editor to
+                // the saved settings. Edits typed while the test ran (it can take 45 seconds) would be lost,
+                // so a form with unsaved changes only has its badges updated in place.
+                if (_settingsDirty)
+                {
+                    RefreshModelTestBadges();
+                }
+                else
+                {
+                    RebuildSettingsForm();
+                }
 
-        RefreshModelTestControls();
-        SetSaveStatus(result);
+                RefreshModelTestControls();
+                SetSaveStatus(result);
+            });
+        }
+        catch (InvalidOperationException)
+        {
+        }
     }
 
     /// <summary>

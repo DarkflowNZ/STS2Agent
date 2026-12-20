@@ -153,15 +153,10 @@ internal sealed partial class AgentOverlayHost
             if (_jevProviderCombo == null || !GodotObject.IsInstanceValid(_jevProviderCombo)) return;
             var match = JevEndpoint.FindPreset(text);
             _jevProviderCombo.Select(IndexFor(match));
-            var nextId = match?.Id ?? CustomJevProvider;
-            if (!string.Equals(nextId, _jevProviderId, StringComparison.OrdinalIgnoreCase) && _jevApiKeyEdit != null)
-            {
-                // The address now names another provider: file the key under the old one, show the new one's own.
-                RememberJevKey();
-                _jevProviderId = nextId;
-                _jevApiKeyEdit.Text = _jevKeys.TryGetValue(nextId, out var key) ? key : "";
-            }
-
+            _jevProviderId = match?.Id ?? CustomJevProvider;
+            // Never overwrite _jevApiKeyEdit.Text while typing the URL: intermediate keystrokes
+            // break preset matching (e.g. editing {account_id}) and key-swapping belongs only in
+            // _jevProviderCombo.ItemSelected.
             RefreshJevPresetExtras(match);
         };
         return combo;

@@ -79,7 +79,7 @@ internal sealed partial class AgentOverlayHost
         // The footer is one status line and one row. The status line used to sit at the top of the
         // scrolling form, so pressing Test at the bottom put its result off screen; save and test
         // share a row, and the test button turns into its own cancel while a test runs.
-        _saveStatus = UiFactory.Wrapped(_settingsDirty ? Loc.T("未保存") : Loc.T("已保存"), 12);
+        _saveStatus = UiFactory.Wrapped(_settingsDirty || _preferencesDirty ? Loc.T("未保存") : Loc.T("已保存"), 12);
         // Adding is secondary to saving, so these are ghost buttons: the footer had three rows of
         // filled buttons, and Save was one bright block among them.
         var addEndpoint = UiFactory.Button(Loc.T("添加端点"), AddEndpoint, UiFactory.ButtonKind.Ghost);
@@ -214,7 +214,8 @@ internal sealed partial class AgentOverlayHost
         {
             _settingsJumpPending = false;
             var scroll = _settingsScroll;
-            if (scroll == null || !anchor.IsInsideTree())
+            if (scroll == null || !GodotObject.IsInstanceValid(scroll) || !scroll.IsInsideTree()
+                || !GodotObject.IsInstanceValid(anchor) || !anchor.IsInsideTree())
             {
                 return;
             }
@@ -258,20 +259,56 @@ internal sealed partial class AgentOverlayHost
     private void ApplyThemeChoice(string id)
     {
         var themeId = OverlayThemeCatalog.Normalize(id);
-        if (!PersistThemeChoice(themeId)) return;
+        var previousThemeId = UiFactory.Palette.Id;
         _themeSelectedId = themeId;
         UiFactory.UseTheme(SelectedTheme);
         // The host's Godot theme carries the scroll bars, popups, tooltips and switch icons; it is
         // built from the palette, so it is rebuilt with it.
-        if (_host != null) _host.Theme = OverlayGodotTheme.Build();
+        if (_host != null && GodotObject.IsInstanceValid(_host)) _host.Theme = OverlayGodotTheme.Build();
+        if (_hud != null && GodotObject.IsInstanceValid(_hud))
+        {
+            _hud.Theme = _host != null && GodotObject.IsInstanceValid(_host) ? _host.Theme : OverlayGodotTheme.Build();
+            _hud.EnsureHudContrast();
+        }
         // From the host, not the panel: the chat footer is a sibling of the panel rather than a child
         // of it, so a walk rooted at the panel left its buttons painted in the previous palette --
         // observed live on 2026-09-21 as a grey-on-grey Hide button under the light theme.
         RepaintForPalette(_host);
+        _chatLogView?.Reset();
+        _teamChatView?.Reset();
+        _decisionLogView?.Reset();
+        _headerStatusTone = null;
+        _teammateLiveTone = null;
         // Replace only the swatches. Rebuilding the whole form loses partial numeric input,
         // focus and scroll state, even if a typed settings draft is copied first.
+        ReplaceThemePickerSwatches();
+
+        if (!PersistThemeChoice(themeId))
+        {
+            _themeSelectedId = previousThemeId;
+            UiFactory.UseTheme(SelectedTheme);
+            if (_host != null && GodotObject.IsInstanceValid(_host)) _host.Theme = OverlayGodotTheme.Build();
+            if (_hud != null && GodotObject.IsInstanceValid(_hud))
+            {
+                _hud.Theme = _host != null && GodotObject.IsInstanceValid(_host) ? _host.Theme : OverlayGodotTheme.Build();
+                _hud.EnsureHudContrast();
+            }
+            RepaintForPalette(_host);
+            _chatLogView?.Reset();
+            _teamChatView?.Reset();
+            _decisionLogView?.Reset();
+            _headerStatusTone = null;
+            _teammateLiveTone = null;
+            ReplaceThemePickerSwatches();
+        }
+        InvalidateLogCaches();
+        RefreshDynamic();
+    }
+
+    private void ReplaceThemePickerSwatches()
+    {
         var previous = _themePicker;
-        var parent = previous?.GetParent();
+        var parent = previous != null && GodotObject.IsInstanceValid(previous) ? previous.GetParent() : null;
         if (parent != null && previous != null)
         {
             var index = previous.GetIndex();
@@ -297,7 +334,7 @@ internal sealed partial class AgentOverlayHost
         try
         {
             AgentRuntime.Instance.SaveSettings(settings);
-            if (_saveStatus != null) _saveStatus.Text = Loc.T(_settingsDirty ? "未保存" : "已保存");
+            UpdateSaveStatusText();
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -366,11 +403,16 @@ internal sealed partial class AgentOverlayHost
         }
     }
 
-    private void RebuildSettingsForm()
+    private void RebuildSettingsForm(bool preserveBudgetError = false)
     {
-        if (_settingsBody == null)
+        if (_settingsBody == null || !GodotObject.IsInstanceValid(_settingsBody))
         {
             return;
+        }
+
+        if (!preserveBudgetError)
+        {
+            _budgetInputError = null;
         }
 
         _rebuildingSettings = true;
@@ -400,7 +442,7 @@ internal sealed partial class AgentOverlayHost
         var firstRun = FirstRunSetup.Evaluate(settings);
 
         // The save status lives in the footer (see BuildSettingsPage), so a rebuild only resets its text.
-        if (_saveStatus != null) _saveStatus.Text = _settingsDirty ? Loc.T("未保存") : Loc.T("已保存");
+        UpdateSaveStatusText();
         _settingsLoadNotice = UiFactory.Wrapped(FormatSettingsNotice(), 12);
         _settingsLoadNotice.Visible = _settingsLoadNotice.Text.Length > 0;
         _settingsBody.AddChild(_settingsLoadNotice);
@@ -494,8 +536,8 @@ internal sealed partial class AgentOverlayHost
             advanced.Add(Labeled(Loc.T("显示/隐藏热键"), _hotkeyEdit));
             _maxTokensEdit = UiFactory.Line(settings.MaxSessionTokens?.ToString() ?? "", Loc.T("不限（留空或0）"));
             _maxRequestsEdit = UiFactory.Line(settings.MaxSessionRequests?.ToString() ?? "", Loc.T("不限（留空或0）"));
-            WatchLine(_maxTokensEdit);
-            WatchLine(_maxRequestsEdit);
+            WatchBudgetLine(_maxTokensEdit);
+            WatchBudgetLine(_maxRequestsEdit);
             advanced.Add(Labeled(Loc.T("Token 上限"), _maxTokensEdit));
             advanced.Add(Labeled(Loc.T("请求上限"), _maxRequestsEdit));
             _maxOutputTokensEdit = UiFactory.Line(settings.MaxOutputTokens?.ToString() ?? "", Loc.T("默认 8192（留空或0不限）"));
@@ -764,9 +806,10 @@ internal sealed partial class AgentOverlayHost
             // provider does not have.
             model.ThinkingMode = SelectedMetadata(editor.ThinkingMode);
             model.ThinkingIntensity = SelectedMetadata(editor.ThinkingIntensity);
-            model.ContextWindow = int.TryParse(editor.ContextWindow.Text.Trim(), out var contextWindow) && contextWindow > 0
-                ? contextWindow
-                : null;
+            if (SettingsInput.TryParseOptionalPositiveInt(editor.ContextWindow.Text, 10_000_000, out var contextWindow))
+            {
+                model.ContextWindow = contextWindow;
+            }
             if (editor.Endpoint.Selected >= 0)
             {
                 model.EndpointId = editor.Endpoint.GetItemMetadata(editor.Endpoint.Selected).AsString();
@@ -844,12 +887,10 @@ internal sealed partial class AgentOverlayHost
             }
         }
 
-        if (_llmTimeoutEdit != null)
+        if (_llmTimeoutEdit != null &&
+            SettingsInput.TryParseOptionalPositiveInt(_llmTimeoutEdit.Text, 3600, out var seconds))
         {
-            current.LlmRequestTimeoutSeconds =
-                int.TryParse(_llmTimeoutEdit.Text.Trim(), out var seconds) && seconds > 0
-                    ? Math.Min(seconds, 3600)
-                    : null;
+            current.LlmRequestTimeoutSeconds = seconds;
         }
 
         if (_minDecisionIntervalEdit != null &&
@@ -894,12 +935,10 @@ internal sealed partial class AgentOverlayHost
             current.JevConfidenceThreshold = threshold;
         }
 
-        if (_jevTimeoutEdit != null)
+        if (_jevTimeoutEdit != null &&
+            SettingsInput.TryParseOptionalPositiveInt(_jevTimeoutEdit.Text, 3600, out var jevSeconds))
         {
-            current.JevRequestTimeoutSeconds =
-                int.TryParse(_jevTimeoutEdit.Text.Trim(), out var jevSeconds) && jevSeconds > 0
-                    ? Math.Min(jevSeconds, 3600)
-                    : null;
+            current.JevRequestTimeoutSeconds = jevSeconds;
         }
 
         return current;

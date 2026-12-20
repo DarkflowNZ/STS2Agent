@@ -79,4 +79,33 @@ internal static class SettingsInput
             ? seconds.ToString("0.##", CultureInfo.InvariantCulture)
             : string.Empty;
     }
+
+    /// <summary>
+    /// Optional positive integer (context window, timeouts). Uses <see cref="CultureInfo.InvariantCulture"/>:
+    /// blank or <c>0</c> returns <c>true</c> with <c>null</c>; valid positive integers are clamped to
+    /// <paramref name="max"/>; malformed, negative, or overflowing text returns <c>false</c> so the caller
+    /// preserves the prior setting instead of wiping it.
+    /// </summary>
+    public static bool TryParseOptionalPositiveInt(string? text, int max, out int? value)
+    {
+        value = null;
+        var trimmed = (text ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return true;
+        }
+
+        if (!int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
+        {
+            return false;
+        }
+
+        if (parsed == 0)
+        {
+            return true;
+        }
+
+        value = max > 0 && parsed > max ? max : parsed;
+        return true;
+    }
 }

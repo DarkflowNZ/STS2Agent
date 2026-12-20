@@ -186,19 +186,23 @@ internal sealed partial class AgentOverlayHost
         {
             _companionJevSource = connection;
             _companionJev = null;
-            _companionJevAtMs = 0;
+            Volatile.Write(ref _companionJevAtMs, 0);
             // Edits made while the second window was booting had no connection to push to.
             // Push the latest host settings once the verified connection becomes available.
             _ = SaveSettingsAndSyncJevAsync();
         }
-        if (!pollJev || _companionJevRefreshing || now - _companionJevAtMs < 2000) return;
+        if (!pollJev || _companionJevRefreshing || now - Volatile.Read(ref _companionJevAtMs) < 2000) return;
         _companionJevRefreshing = true;
         _ = Task.Run(async () =>
         {
             try
             {
                 var snapshot = await connection.TryReadJevAsync(CancellationToken.None);
-                if (ReferenceEquals(LocalDualInstanceLauncher.Connection, connection)) _companionJev = snapshot;
+                if (!LocalDualInstanceLauncher.CompanionProcessExited
+                    && ReferenceEquals(LocalDualInstanceLauncher.Connection, connection))
+                {
+                    _companionJev = snapshot;
+                }
             }
             catch (Exception)
             {
@@ -206,7 +210,7 @@ internal sealed partial class AgentOverlayHost
             }
             finally
             {
-                _companionJevAtMs = System.Environment.TickCount64;
+                Volatile.Write(ref _companionJevAtMs, System.Environment.TickCount64);
                 _companionJevRefreshing = false;
                 try { await GameThread.InvokeAsync(RefreshDynamic); }
                 catch (InvalidOperationException) { } // Overlay may be shutting down.
@@ -230,9 +234,17 @@ internal sealed partial class AgentOverlayHost
             _companionSettingsStatus.Text = _companionSettingsNotice ?? string.Empty;
             _companionSettingsStatus.Visible = !string.IsNullOrWhiteSpace(_companionSettingsNotice);
         }
-        if (_companionMode != null) _companionMode.Disabled = AgentRuntime.Instance.DualLaunching
-            || (LocalDualInstanceLauncher.CompanionProcessAlive
-                && !GameStateService.IsRootMainMenu(ActiveScreenContext.Instance.GetCurrentScreen()));
+        if (_companionMode != null)
+        {
+            var isRootMenu = false;
+            if (LocalDualInstanceLauncher.CompanionProcessAlive)
+            {
+                try { isRootMenu = GameStateService.IsRootMainMenu(ActiveScreenContext.Instance.GetCurrentScreen()); }
+                catch (Exception ex) { WarnOnce("companion mode screen check failed", ex); }
+            }
+            _companionMode.Disabled = AgentRuntime.Instance.DualLaunching
+                || (LocalDualInstanceLauncher.CompanionProcessAlive && !isRootMenu);
+        }
         if (_dualLayerCoopCheck != null) _dualLayerCoopCheck.Disabled = _companionSettingsSyncing;
         if (_jevPanel != null) _jevPanel.Visible = dualEnabled;
         if (_decisionUsageTile != null) _decisionUsageTile.Visible = coopMode;
@@ -282,11 +294,13 @@ internal sealed partial class AgentOverlayHost
         var settings = HarvestSettings();
         var companionAutoPlay = settings.CompanionControlMode != "external";
         await AgentRuntime.Instance.LaunchDualInstanceAsync(settings, companionAutoPlay, CancellationToken.None);
-        RefreshDynamic();
+        try { await GameThread.InvokeAsync(RefreshDynamic); }
+        catch (InvalidOperationException) { }
     }
 
     private async Task ContinueDualAsync()
     {
+        if (_continueLaunching || AgentRuntime.Instance.DualLaunching) return;
         FlushSettingsIfDirty();
         if (_settingsDirty) { ShowTab(OverlayTabCatalog.Settings); return; }
         var settings = HarvestSettings();
@@ -301,7 +315,8 @@ internal sealed partial class AgentOverlayHost
         {
             _continueLaunching = false;
         }
-        RefreshDynamic();
+        try { await GameThread.InvokeAsync(RefreshDynamic); }
+        catch (InvalidOperationException) { }
     }
 
     private static string DualHintText()
@@ -385,8 +400,18 @@ internal sealed partial class AgentOverlayHost
     private void RefreshCoopPhase(bool canContinue)
     {
         var launching = AgentRuntime.Instance.DualLaunching;
+        var isRootMenu = false;
+        try
+        {
+            isRootMenu = GameStateService.IsRootMainMenu(ActiveScreenContext.Instance.GetCurrentScreen());
+        }
+        catch (Exception ex)
+        {
+            WarnOnce("coop phase screen check failed", ex);
+        }
+
         var teamed = !launching && CompanionRetirement.ShowTeamControls(
-            GameStateService.IsRootMainMenu(ActiveScreenContext.Instance.GetCurrentScreen()),
+            isRootMenu,
             LocalDualInstanceLauncher.CompanionProcessAlive,
             LocalDualInstanceLauncher.Connection != null);
         var settingUp = !teamed && !launching;

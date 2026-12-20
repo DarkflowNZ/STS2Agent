@@ -142,7 +142,11 @@ internal static class DevAuditRegressionTests
         Assert.Contains("catch", persist);
         var apply = AgentSourceFixture.MethodBody(source, "ApplyThemeChoice");
         Assert.False(apply.Contains("RebuildSettingsForm", StringComparison.Ordinal));
-        Assert.Contains("if (!PersistThemeChoice(themeId)) return;", apply);
+        var useThemeIndex = apply.IndexOf("UiFactory.UseTheme(SelectedTheme);", StringComparison.Ordinal);
+        var persistIndex = apply.IndexOf("if (!PersistThemeChoice(themeId))", StringComparison.Ordinal);
+        Assert.True(useThemeIndex >= 0 && persistIndex > useThemeIndex,
+            "ApplyThemeChoice must switch palette before persisting/refreshing and revert when persistence fails.");
+        Assert.Contains("_themeSelectedId = previousThemeId;", apply);
         foreach (var method in new[] { "BuildEndpointCard", "BuildModelCard" })
             Assert.Contains("UiFactory.TagSurface", AgentSourceFixture.MethodBody(source, method));
     }

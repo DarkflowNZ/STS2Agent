@@ -136,7 +136,7 @@ internal sealed partial class AgentOverlayHost
             return;
         }
 
-        _ = GameThread.InvokeAsync(RefreshRunSummaryCard);
+        PostToGameThread(RefreshRunSummaryCard);
     }
 
     /// <summary>

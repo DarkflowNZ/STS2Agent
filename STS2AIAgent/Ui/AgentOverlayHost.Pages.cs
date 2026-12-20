@@ -508,6 +508,7 @@ internal sealed partial class AgentOverlayHost
     /// </remarks>
     private void RefreshDynamic()
     {
+        if (_panel == null || !GodotObject.IsInstanceValid(_panel)) return;
         // First, so no later section can keep it from being reached.
         Guarded("chat", RefreshChatLog);
 
@@ -644,9 +645,7 @@ internal sealed partial class AgentOverlayHost
             // The elapsed-bearing variant: a turn that stalls now shows a growing counter
             // beside the stage it is stuck in, instead of a frozen line.
             _playStatus.Text = AgentRuntime.Instance.StatusWithElapsed;
-            _playStatus.AddThemeColorOverride(
-                "font_color",
-                playing ? UiFactory.ToGodot(UiFactory.Palette.Positive) : UiFactory.ToGodot(UiFactory.Palette.Text));
+            UiFactory.SetTone(_playStatus, playing ? UiFactory.ButtonKind.Primary : null);
         }
 
         if (_playSummary != null)
@@ -775,13 +774,17 @@ internal sealed partial class AgentOverlayHost
         if (_teamControlStatus != null) _teamControlStatus.Text = AgentRuntime.Instance.TeamControlStatus;
         if (_teamChatView != null)
         {
-            var team = new List<string>();
-            foreach (var turn in AgentRuntime.Instance.TeamHistory)
+            var history = AgentRuntime.Instance.TeamHistory;
+            var tail = history.Count > 0 ? history[^1].Text : "";
+            var key = $"{history.Count}|{tail.Length}|{UiFactory.Palette.Id}|{Loc.Current}";
+            if (!string.Equals(key, _lastTeamChatCacheKey, StringComparison.Ordinal) || !string.Equals(tail, _lastTeamHistoryTail, StringComparison.Ordinal))
             {
-                team.Add(FormatTurn(turn.Role == "user" ? Loc.T("你") : Loc.T("AI 队友"), turn.Text));
+                _lastTeamChatCacheKey = key;
+                _lastTeamHistoryTail = tail;
+                var team = new List<string>(history.Count);
+                foreach (var turn in history) team.Add(FormatTurn(turn.Role == "user" ? Loc.T("你") : Loc.T("AI 队友"), turn.Text));
+                _teamChatView.Show(team);
             }
-
-            _teamChatView.Show(team);
         }
     }
 

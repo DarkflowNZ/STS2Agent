@@ -128,7 +128,8 @@ internal sealed partial class AgentOverlayHost
                 StringComparison.Ordinal);
             AgentRuntime.Instance.SaveSettings(settings);
             _settingsDirty = false;
-            RebuildSettingsForm();
+            _preferencesDirty = false;
+            RebuildSettingsForm(preserveBudgetError: true);
             if (themeChanged)
             {
                 // The palette is baked into every stylebox at build time, so a saved theme needs a
@@ -186,15 +187,21 @@ internal sealed partial class AgentOverlayHost
         }
 
         _settingsDirty = true;
-        if (_saveStatus != null)
-        {
-            _saveStatus.Text = Loc.T("未保存");
-        }
+        UpdateSaveStatusText();
     }
 
     private void WatchLine(LineEdit edit)
     {
         edit.TextChanged += _ => MarkSettingsDirty();
+    }
+
+    private void WatchBudgetLine(LineEdit edit)
+    {
+        edit.TextChanged += _ =>
+        {
+            _budgetInputError = null;
+            MarkSettingsDirty();
+        };
     }
 
     private void WatchCheck(CheckBox check)
@@ -209,11 +216,36 @@ internal sealed partial class AgentOverlayHost
 
     private void FlushSettingsIfDirty()
     {
-        if (!_settingsDirty || _settingsBody == null)
+        if ((!_settingsDirty && !_preferencesDirty) || _settingsBody == null)
         {
             return;
         }
 
         SaveSettingsFromUi();
+    }
+
+    /// <summary>
+    /// Persists unsaved form/preference edits during teardown without rebuilding the form,
+    /// re-entering <see cref="RebuildInPlace"/>, or starting async companion syncs.
+    /// </summary>
+    private void FlushSettingsOnly()
+    {
+        if ((!_settingsDirty && !_preferencesDirty) || _settingsBody == null || !GodotObject.IsInstanceValid(_settingsBody))
+        {
+            return;
+        }
+
+        try
+        {
+            var settings = HarvestSettings();
+            ModelRoleProbe.InvalidateMismatched(settings);
+            AgentRuntime.Instance.SaveSettings(settings);
+            _settingsDirty = false;
+            _preferencesDirty = false;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            WarnOnce("flush settings during teardown failed", ex);
+        }
     }
 }

@@ -64,6 +64,7 @@ internal static partial class UiFactory
     public static void UseTheme(string? themeId)
     {
         _palette = OverlayThemeCatalog.Resolve(themeId);
+        ClearStyleCache();
     }
 
     public static Color ToGodot(OverlayColor color) => new(color.R, color.G, color.B, color.A);
@@ -222,23 +223,17 @@ internal static partial class UiFactory
                 panel.AddThemeStyleboxOverride("panel", InsetStyle(radius > 0 ? radius : RadiusControl));
                 break;
             case SurfaceBare:
-                panel.AddThemeStyleboxOverride("panel", new StyleBoxEmpty());
+                panel.AddThemeStyleboxOverride("panel", SharedEmptyBox);
                 break;
             case SurfaceTrack:
-                panel.AddThemeStyleboxOverride("panel", Box(Inset, Veil(0.06f), RadiusControl + 1, padX: 3, padY: 3));
+                panel.AddThemeStyleboxOverride("panel", CachedBox("surface:track", () => Box(Inset, Veil(0.06f), RadiusControl + 1, padX: 3, padY: 3)));
                 break;
             case SurfaceCallout:
-                {
-                    var (background, _) = ToneStyle(tone);
-                    panel.AddThemeStyleboxOverride("panel", Box(background, new Color(0, 0, 0, 0), RadiusCard, borderWidth: 0, padX: SpaceMd, padY: SpaceSm + 2));
-                    break;
-                }
+                panel.AddThemeStyleboxOverride("panel", CachedBox($"surface:callout:{tone}", () => Box(ToneStyle(tone).Background, new Color(0, 0, 0, 0), RadiusCard, borderWidth: 0, padX: SpaceMd, padY: SpaceSm + 2)));
+                break;
             case SurfaceTinted:
-                {
-                    var (background, _) = ToneStyle(tone);
-                    panel.AddThemeStyleboxOverride("panel", ChipStyle(background, new Color(0, 0, 0, 0)));
-                    break;
-                }
+                panel.AddThemeStyleboxOverride("panel", CachedBox($"surface:tinted:{tone}", () => ChipStyle(ToneStyle(tone).Background, new Color(0, 0, 0, 0))));
+                break;
         }
     }
 
@@ -256,10 +251,10 @@ internal static partial class UiFactory
         {
             case PanelDot:
                 var tone = (ButtonKind)panel.GetMeta(MetaTint, (int)ButtonKind.Ghost).AsInt32();
-                panel.AddThemeStyleboxOverride("panel", Box(ToneStyle(tone).Foreground, new Color(0, 0, 0, 0), RadiusPill, borderWidth: 0, padX: 0, padY: 0));
+                panel.AddThemeStyleboxOverride("panel", CachedBox($"panel:dot:{tone}", () => Box(ToneStyle(tone).Foreground, new Color(0, 0, 0, 0), RadiusPill, borderWidth: 0, padX: 0, padY: 0)));
                 break;
             case PanelDivider:
-                panel.AddThemeStyleboxOverride("panel", Box(Veil(0.08f), new Color(0, 0, 0, 0), 0, borderWidth: 0, padX: 0, padY: 0));
+                panel.AddThemeStyleboxOverride("panel", CachedBox("panel:divider", () => Box(Veil(0.08f), new Color(0, 0, 0, 0), 0, borderWidth: 0, padX: 0, padY: 0)));
                 break;
         }
     }
@@ -334,16 +329,12 @@ internal static partial class UiFactory
     /// <summary>
     /// A section card: one step lighter than the window, with a hairline edge and no shadow.
     /// </summary>
-    public static StyleBoxFlat CardStyle(int radius = RadiusCard)
-    {
-        return Box(ToGodot(_palette.Surface), Veil(0.07f), radius, borderWidth: 1, padX: SpaceMd + 2, padY: SpaceMd);
-    }
+    public static StyleBoxFlat CardStyle(int radius = RadiusCard) =>
+        CachedBox($"card:{radius}", () => Box(ToGodot(_palette.Surface), Veil(0.07f), radius, borderWidth: 1, padX: SpaceMd + 2, padY: SpaceMd));
 
     /// <summary>A well: one step darker than the card, no edge. Fields, logs, tiles and help sit in one.</summary>
-    private static StyleBoxFlat InsetStyle(int radius = RadiusControl, int padX = SpaceSm + 2, int padY = SpaceSm)
-    {
-        return Box(Inset, new Color(0, 0, 0, 0), radius, borderWidth: 0, padX: padX, padY: padY);
-    }
+    private static StyleBoxFlat InsetStyle(int radius = RadiusControl, int padX = SpaceSm + 2, int padY = SpaceSm) =>
+        CachedBox($"inset:{radius}:{padX}:{padY}", () => Box(Inset, new Color(0, 0, 0, 0), radius, borderWidth: 0, padX: padX, padY: padY));
 
     /// <summary>
     /// Whether a surface is dark enough to carry a drop shadow and a light knob. Light surfaces do not.
@@ -486,14 +477,16 @@ internal static partial class UiFactory
         button.AddThemeColorOverride("font_disabled_color", ToGodot(_palette.Muted) with { A = 0.65f });
 
         var shadowColor = new Color(0f, 0f, 0f, 0.35f);
-        button.AddThemeStyleboxOverride("normal", Box(background, edge, radius, padX: padX, padY: ControlPadY, shadowSize: shadow, shadowColor: shadowColor));
-        button.AddThemeStyleboxOverride("hover", Box(hover, edge, radius, padX: padX, padY: ControlPadY, shadowSize: shadow, shadowColor: shadowColor));
-        button.AddThemeStyleboxOverride("pressed", Box(pressed, edge, radius, padX: padX, padY: ControlPadY, shadowSize: shadow, shadowColor: shadowColor));
-        button.AddThemeStyleboxOverride("hover_pressed", Box(pressed, edge, radius, padX: padX, padY: ControlPadY, shadowSize: shadow, shadowColor: shadowColor));
+        var key = $"btn:{kind}";
+        button.AddThemeStyleboxOverride("normal", CachedBox(key + ":n", () => Box(background, edge, radius, padX: padX, padY: ControlPadY, shadowSize: shadow, shadowColor: shadowColor)));
+        button.AddThemeStyleboxOverride("hover", CachedBox(key + ":h", () => Box(hover, edge, radius, padX: padX, padY: ControlPadY, shadowSize: shadow, shadowColor: shadowColor)));
+        var pressedBox = CachedBox(key + ":p", () => Box(pressed, edge, radius, padX: padX, padY: ControlPadY, shadowSize: shadow, shadowColor: shadowColor));
+        button.AddThemeStyleboxOverride("pressed", pressedBox);
+        button.AddThemeStyleboxOverride("hover_pressed", pressedBox);
         // Disabled is the same shape faded, for every kind. Darkening the fill turned a disabled
         // primary button into a brown slab that read as a different, broken control.
-        button.AddThemeStyleboxOverride("disabled", Box(kind == ButtonKind.Ghost ? clear : Veil(0.05f), clear, radius, padX: padX, padY: ControlPadY));
-        button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        button.AddThemeStyleboxOverride("disabled", CachedBox(key + ":d", () => Box(kind == ButtonKind.Ghost ? clear : Veil(0.05f), clear, radius, padX: padX, padY: ControlPadY)));
+        button.AddThemeStyleboxOverride("focus", SharedEmptyBox);
     }
 
     /// <summary>
@@ -548,11 +541,12 @@ internal static partial class UiFactory
         button.AddThemeColorOverride("font_hover_color", text);
         button.AddThemeColorOverride("font_pressed_color", text);
         button.AddThemeColorOverride("font_hover_pressed_color", text);
-        button.AddThemeStyleboxOverride("normal", Underline(active ? accent : Veil(0.10f), active ? 2 : 1));
-        button.AddThemeStyleboxOverride("hover", Underline(active ? accent : Veil(0.28f), active ? 2 : 1));
-        button.AddThemeStyleboxOverride("pressed", Underline(accent, 2));
-        button.AddThemeStyleboxOverride("hover_pressed", Underline(accent, 2));
-        button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        button.AddThemeStyleboxOverride("normal", CachedBox($"tab:{active}:n", () => Underline(active ? accent : Veil(0.10f), active ? 2 : 1)));
+        button.AddThemeStyleboxOverride("hover", CachedBox($"tab:{active}:h", () => Underline(active ? accent : Veil(0.28f), active ? 2 : 1)));
+        var tabPressed = CachedBox("tab:p", () => Underline(accent, 2));
+        button.AddThemeStyleboxOverride("pressed", tabPressed);
+        button.AddThemeStyleboxOverride("hover_pressed", tabPressed);
+        button.AddThemeStyleboxOverride("focus", SharedEmptyBox);
     }
 
     /// <summary>
@@ -571,18 +565,18 @@ internal static partial class UiFactory
     {
         var clear = new Color(0, 0, 0, 0);
         var text = ToGodot(_palette.Text);
-        var lifted = Box(Lifted, Veil(0.08f), RadiusControl - 1, padX: SpaceSm + 2, padY: 5);
+        var lifted = CachedBox("seg:lifted", () => Box(Lifted, Veil(0.08f), RadiusControl - 1, padX: SpaceSm + 2, padY: 5));
         button.AddThemeFontSizeOverride("font_size", FontBody);
         button.AddThemeFontOverride("font", active ? OverlayGodotTheme.Bold : OverlayGodotTheme.Regular);
         button.AddThemeColorOverride("font_color", active ? text : ToGodot(_palette.Muted));
         button.AddThemeColorOverride("font_hover_color", text);
         button.AddThemeColorOverride("font_pressed_color", text);
         button.AddThemeColorOverride("font_hover_pressed_color", text);
-        button.AddThemeStyleboxOverride("normal", active ? lifted : Box(clear, clear, RadiusControl - 1, borderWidth: 0, padX: SpaceSm + 2, padY: 5));
-        button.AddThemeStyleboxOverride("hover", active ? lifted : Box(Veil(0.05f), clear, RadiusControl - 1, borderWidth: 0, padX: SpaceSm + 2, padY: 5));
+        button.AddThemeStyleboxOverride("normal", active ? lifted : CachedBox("seg:idle", () => Box(clear, clear, RadiusControl - 1, borderWidth: 0, padX: SpaceSm + 2, padY: 5)));
+        button.AddThemeStyleboxOverride("hover", active ? lifted : CachedBox("seg:hover", () => Box(Veil(0.05f), clear, RadiusControl - 1, borderWidth: 0, padX: SpaceSm + 2, padY: 5)));
         button.AddThemeStyleboxOverride("pressed", lifted);
         button.AddThemeStyleboxOverride("hover_pressed", lifted);
-        button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        button.AddThemeStyleboxOverride("focus", SharedEmptyBox);
     }
 
     /// <summary>
@@ -898,7 +892,7 @@ internal static partial class UiFactory
     {
         label.AddThemeColorOverride("default_color", ToGodot(_palette.Text));
         label.AddThemeStyleboxOverride("normal", InsetStyle(padX: SpaceSm + 2, padY: SpaceSm));
-        label.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        label.AddThemeStyleboxOverride("focus", SharedEmptyBox);
     }
 
     public static HBoxContainer Row(params Control[] children)
