@@ -97,7 +97,7 @@ internal sealed partial class AgentRuntime
         }
         catch (Exception ex)
         {
-            AddHistory("assistant", Loc.T("请求失败：{0}", ex.Message));
+            AddHistory("assistant", Loc.T("请求失败：{0}", DiagnosticExport.Redact(ex.Message)));
             SetStatus(Loc.T("对话失败"));
         }
         finally { ClearLiveThought(); } // No partial reasoning survives canceled or failed idle chat.

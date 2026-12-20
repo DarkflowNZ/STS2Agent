@@ -7,9 +7,10 @@ namespace STS2AIAgent.Agent;
 internal sealed partial class AgentLoop
 {
     private async Task<AgentTurnResult?> TryEscapeSandpitAsync(
-        string stateJson, CancellationToken token, Action<string>? checkState, Action<string>? reportPhase)
+        string stateJson, CancellationToken token, Action<string>? checkState, Action<string>? reportPhase,
+        JsonElement? parsedState = null)
     {
-        var safety = SandpitSafetyPolicy.Read(stateJson);
+        var safety = parsedState is { } root ? SandpitSafetyPolicy.Read(root) : SandpitSafetyPolicy.Read(stateJson);
         if (!safety.Critical || safety.EscapeIndex is not int index) return null;
         token.ThrowIfCancellationRequested();
         reportPhase?.Invoke(PlayPhases.ExecutingAction);

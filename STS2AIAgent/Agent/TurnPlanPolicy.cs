@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace STS2AIAgent.Agent;
@@ -218,8 +219,18 @@ internal static class TurnPlanPolicy
         {
             using var planDocument = JsonDocument.Parse(string.IsNullOrWhiteSpace(planTimeCompactJson) ? "null" : planTimeCompactJson);
             using var currentDocument = JsonDocument.Parse(string.IsNullOrWhiteSpace(currentCompactJson) ? "null" : currentCompactJson);
-            var plan = planDocument.RootElement;
-            var current = currentDocument.RootElement;
+            return Diverged(planDocument.RootElement, currentDocument.RootElement);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            return TurnPlanStopReasons.ScreenChanged;
+        }
+    }
+
+    internal static string? Diverged(JsonElement plan, JsonElement current)
+    {
+        try
+        {
             if (plan.ValueKind != JsonValueKind.Object || current.ValueKind != JsonValueKind.Object)
             {
                 return TurnPlanStopReasons.ScreenChanged;
@@ -324,18 +335,38 @@ internal static class TurnPlanPolicy
             {
                 warnings.Add(prefix + "card_cid must be >= 0");
             }
+            else if (rawCid > uint.MaxValue)
+            {
+                warnings.Add(prefix + "card_cid out of range");
+            }
             else
             {
                 cid = (uint)rawCid;
             }
         }
 
+        int? ReadBoundedIndex(string field)
+        {
+            if (ReadLenientInt(element, field) is not { } raw)
+            {
+                return null;
+            }
+
+            if (raw is < int.MinValue or > int.MaxValue)
+            {
+                warnings.Add(prefix + field + " out of range");
+                return null;
+            }
+
+            return (int)raw;
+        }
+
         return new PlanStep(
             action,
             cid,
-            ReadLenientInt(element, "card_index") is { } card ? (int)card : null,
-            ReadLenientInt(element, "target_index") is { } target ? (int)target : null,
-            ReadLenientInt(element, "option_index") is { } option ? (int)option : null,
+            ReadBoundedIndex("card_index"),
+            ReadBoundedIndex("target_index"),
+            ReadBoundedIndex("option_index"),
             ReadString(element, "reason"));
     }
 
@@ -573,7 +604,11 @@ internal static class TurnPlanPolicy
         return value.ValueKind switch
         {
             JsonValueKind.Number when value.TryGetInt64(out var number) => number,
-            JsonValueKind.String when long.TryParse(value.GetString()?.Trim(), out var parsed) => parsed,
+            JsonValueKind.String when long.TryParse(
+                value.GetString()?.Trim(),
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var parsed) => parsed,
             _ => null
         };
     }

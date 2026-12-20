@@ -1198,6 +1198,11 @@ internal static class TestRunner
         yield return ("Phase4Ux.SpectatorDwellIntercept", Phase4ExperienceUxTests.SpectatorDwellInterceptCancelsBeforeDispatch);
         yield return ("Phase4Ux.TurnPlanTailAutoEndTurn", Phase4ExperienceUxTests.TurnPlanTailAutoEndsTurnOnlyWhenSafeAndNoMovesLeft);
         yield return ("CombatMath.BitmaskTenCardStress", () => Task.Run(CombatMathPolicyTests.BitmaskSearch_TenCardStressAndTieBreaking));
+        yield return ("AgentLoop.DemoteToReplyJsonStripsTools", AgentLoopTests.DemoteToReplyJson_AfterReadToolRound_StripsToolRoleAndToolCalls);
+        yield return ("AgentLoop.UintCardCidAboveIntMax", AgentLoopTests.PlayCard_UintCardCidAboveIntMax_ResolvesCleanly);
+        yield return ("ContextBudget.EvictsCompactionBeforeJournalDigest", () => Task.Run(ContextCompactionTests.ContextBudget_EvictsCompactionBeforeRunJournalDigest));
+        yield return ("Diagnostics.RedactJsonEscapedSecrets", () => Task.Run(ReviewFixTests.Redact_MasksJsonEscapedApiKeyAndBearerToken));
+        yield return ("TurnPlan.OutOfRangeCidAndIndexRejected", () => Task.Run(TurnPlanVectorTests.TurnPlan_OutOfRangeCidAndIndexRejected));
         foreach (var test in TextToolCallParserTests.All())
         {
             yield return test;

@@ -13,36 +13,41 @@ internal static class SandpitSafetyPolicy
         try
         {
             using var doc = JsonDocument.Parse(stateJson);
-            var root = doc.RootElement;
-            if (!root.TryGetProperty("screen", out var screen) || screen.GetString() != "COMBAT"
-                || !root.TryGetProperty("combat", out var combat) || combat.ValueKind != JsonValueKind.Object
-                || !combat.TryGetProperty("lethal_risks", out var risks) || risks.ValueKind != JsonValueKind.Array)
-                return default;
-
-            var critical = risks.EnumerateArray().Any(risk =>
-                risk.TryGetProperty("risk_id", out var id) && id.GetString() == "sandpit_countdown"
-                && risk.TryGetProperty("will_kill_player", out var kills) && kills.ValueKind == JsonValueKind.True
-                && risk.TryGetProperty("power_amount", out var count) && count.TryGetInt32(out var amount) && amount <= 1);
-            if (!critical) return default;
-            if (!combat.TryGetProperty("hand", out var hand) || hand.ValueKind != JsonValueKind.Array)
-                return new(true, null);
-
-            // Only cards the native game declares playable may be selected. Current cost matters:
-            // each use increases this card's cost, and effects can also make it free.
-            int? selected = null;
-            var bestCost = int.MaxValue;
-            foreach (var card in hand.EnumerateArray())
-            {
-                if (!card.TryGetProperty("card_id", out var id) || id.GetString() != "FRANTIC_ESCAPE"
-                    || !card.TryGetProperty("playable", out var playable) || playable.ValueKind != JsonValueKind.True
-                    || !card.TryGetProperty("i", out var index) || !index.TryGetInt32(out var i) || i < 0
-                    || !card.TryGetProperty("energy_cost", out var cost) || !cost.TryGetInt32(out var energy) || energy < 0)
-                    continue;
-                if (energy < bestCost) { selected = i; bestCost = energy; }
-            }
-            return new(true, selected);
+            return Read(doc.RootElement);
         }
         catch (JsonException) { return default; }
+    }
+
+    internal static Decision Read(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("screen", out var screen) || screen.GetString() != "COMBAT"
+            || !root.TryGetProperty("combat", out var combat) || combat.ValueKind != JsonValueKind.Object
+            || !combat.TryGetProperty("lethal_risks", out var risks) || risks.ValueKind != JsonValueKind.Array)
+            return default;
+
+        var critical = risks.EnumerateArray().Any(risk =>
+            risk.TryGetProperty("risk_id", out var id) && id.GetString() == "sandpit_countdown"
+            && risk.TryGetProperty("will_kill_player", out var kills) && kills.ValueKind == JsonValueKind.True
+            && risk.TryGetProperty("power_amount", out var count) && count.TryGetInt32(out var amount) && amount <= 1);
+        if (!critical) return default;
+        if (!combat.TryGetProperty("hand", out var hand) || hand.ValueKind != JsonValueKind.Array)
+            return new(true, null);
+
+        // Only cards the native game declares playable may be selected. Current cost matters:
+        // each use increases this card's cost, and effects can also make it free.
+        int? selected = null;
+        var bestCost = int.MaxValue;
+        foreach (var card in hand.EnumerateArray())
+        {
+            if (!card.TryGetProperty("card_id", out var id) || id.GetString() != "FRANTIC_ESCAPE"
+                || !card.TryGetProperty("playable", out var playable) || playable.ValueKind != JsonValueKind.True
+                || !card.TryGetProperty("i", out var index) || !index.TryGetInt32(out var i) || i < 0
+                || !card.TryGetProperty("energy_cost", out var cost) || !cost.TryGetInt32(out var energy) || energy < 0)
+                continue;
+            if (energy < bestCost) { selected = i; bestCost = energy; }
+        }
+        return new(true, selected);
     }
 
     public static string? Reject(Decision decision, string action, int? cardIndex)

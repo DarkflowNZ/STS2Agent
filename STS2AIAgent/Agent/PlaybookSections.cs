@@ -182,20 +182,25 @@ internal static class PlaybookSections
         try
         {
             using var document = System.Text.Json.JsonDocument.Parse(stateJson);
-            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
-                !document.RootElement.TryGetProperty("screen", out var screen) ||
-                screen.ValueKind != System.Text.Json.JsonValueKind.String)
-            {
-                return null;
-            }
-
-            var value = screen.GetString();
-            return string.IsNullOrWhiteSpace(value) ? null : value;
+            return ScreenOfCompactState(document.RootElement);
         }
         catch (System.Text.Json.JsonException)
         {
             return null;
         }
+    }
+
+    internal static string? ScreenOfCompactState(System.Text.Json.JsonElement root)
+    {
+        if (root.ValueKind != System.Text.Json.JsonValueKind.Object ||
+            !root.TryGetProperty("screen", out var screen) ||
+            screen.ValueKind != System.Text.Json.JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var value = screen.GetString();
+        return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
     internal static string Cap(string text)

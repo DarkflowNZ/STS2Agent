@@ -81,7 +81,7 @@ internal sealed partial class AgentRuntime
     private readonly ProactiveChatSession _proactiveChat = new();
     private string? _teammateLiveStatus;
     private long _teammateStatusAtMs;
-    private volatile bool _teammateStatusRefreshing;
+    private int _teammateStatusRefreshing;
 
     public static AgentRuntime Instance => LazyInstance.Value;
 
@@ -179,11 +179,11 @@ internal sealed partial class AgentRuntime
             return new TeammateControlResult(false, "busy", Loc.T("上一次队友控制还没有完成，请稍后重试。"));
         }
 
-        _teamControlPending = true;
-        _teamControlStatus = running ? Loc.T("正在请求队友继续…") : Loc.T("正在等待队友暂停；已提交的动作会先完成。");
-        RaiseChanged();
         try
         {
+            _teamControlPending = true;
+            _teamControlStatus = running ? Loc.T("正在请求队友继续…") : Loc.T("正在等待队友暂停；已提交的动作会先完成。");
+            RaiseChanged();
             if (_dualLaunching) throw new InvalidOperationException(Loc.T("请等待组队完成。"));
             if (LocalDualInstanceLauncher.CompanionProcessExited)
             {
@@ -212,8 +212,9 @@ internal sealed partial class AgentRuntime
         }
         catch (Exception ex)
         {
-            _teamControlStatus = Loc.T("未确认队友控制结果：{0}", ex.Message);
-            return new TeammateControlResult(false, "refused", ex.Message);
+            var safe = DiagnosticExport.Redact(ex.Message);
+            _teamControlStatus = Loc.T("未确认队友控制结果：{0}", safe);
+            return new TeammateControlResult(false, "refused", safe);
         }
         finally
         {
@@ -394,63 +395,40 @@ internal sealed partial class AgentRuntime
     // These setters run straight from overlay callbacks. SettingsStore.Save rethrows IO and access
     // failures, and an exception escaping a Godot signal callback would leave a toggle showing a
     // state the file never recorded, so the failure is reported in the status line instead.
-    private void SaveSettingsQuietly()
+    private void ReportQuietSettingsSaveFailure(string errorType)
     {
-        try
-        {
-            _store.Save(_settings);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            SetStatus(Loc.T("设置保存失败，原配置文件未被覆盖。请检查磁盘空间或文件占用后重试。"));
-            NoteEvent("settings save failed: " + ex.GetType().Name);
-        }
+        SetStatus(Loc.T("设置保存失败，原配置文件未被覆盖。请检查磁盘空间或文件占用后重试。"));
+        NoteEvent("settings save failed: " + errorType);
     }
 
-    public void PersistOverlayVisible(bool visible)
+    private void PersistSettingsChange(Func<AgentSettings, bool> mutate)
     {
-        lock (_gate)
+        AgentSettings? snapshot = null;
+        string? errorType = null;
+        lock (_settingsSaveGate)
         {
-            // Only the visibility: whether the first-run guide was seen is a different fact, and
-            // tying it to a panel toggle is what hid the window from players who never configured.
-            _settings.OverlayVisibleOnStart = visible;
-            SaveSettingsQuietly();
-        }
-    }
-
-    public void MarkFirstRunGuideSeen()
-    {
-        lock (_gate)
-        {
-            if (_settings.HasSeenFirstRunGuide)
+            lock (_gate)
             {
-                return;
+                if (!mutate(_settings)) return;
+                snapshot = SettingsClone.Clone(_settings);
             }
-
-            _settings.HasSeenFirstRunGuide = true;
-            SaveSettingsQuietly();
+            try { _store.Save(snapshot); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { errorType = ex.GetType().Name; }
         }
+        if (errorType != null) ReportQuietSettingsSaveFailure(errorType);
     }
 
-    public void PersistOverlayPlacement(float? left, float? top)
-    {
-        lock (_gate)
-        {
-            _settings.OverlayLeft = left;
-            _settings.OverlayTop = top;
-            SaveSettingsQuietly();
-        }
-    }
+    public void PersistOverlayVisible(bool visible) =>
+        PersistSettingsChange(s => { s.OverlayVisibleOnStart = visible; return true; });
 
-    public void PersistChatAttachFlags(bool attachState, bool attachScreenshot)
-    {
-        lock (_gate)
-        {
-            _settings.AttachStateInChat = attachState;
-            _settings.AttachScreenshotInChat = attachScreenshot;
-            SaveSettingsQuietly();
-        }
-    }
+    public void MarkFirstRunGuideSeen() =>
+        PersistSettingsChange(s => { if (s.HasSeenFirstRunGuide) return false; s.HasSeenFirstRunGuide = true; return true; });
+
+    public void PersistOverlayPlacement(float? left, float? top) =>
+        PersistSettingsChange(s => { s.OverlayLeft = left; s.OverlayTop = top; return true; });
+
+    public void PersistChatAttachFlags(bool attachState, bool attachScreenshot) =>
+        PersistSettingsChange(s => { s.AttachStateInChat = attachState; s.AttachScreenshotInChat = attachScreenshot; return true; });
 
     public AgentSettings ReloadSettings()
     {
@@ -546,14 +524,16 @@ internal sealed partial class AgentRuntime
 
     public void SetMcpEnabled(bool enabled)
     {
-        lock (_gate)
+        if (_externalCompanion)
         {
-            if (_externalCompanion) _externalCompanionMcpOverride = enabled;
-            else
+            lock (_gate)
             {
-                _settings.McpEnabled = enabled;
-                SaveSettingsQuietly();
+                if (_externalCompanion) _externalCompanionMcpOverride = enabled;
             }
+        }
+        else
+        {
+            PersistSettingsChange(s => { s.McpEnabled = enabled; return true; });
         }
 
         ApplyMcpFromSettings();
@@ -724,7 +704,7 @@ internal sealed partial class AgentRuntime
         }
         catch (Exception ex)
         {
-            SetStatus(Loc.T("单步失败：{0}", ex.Message));
+            SetStatus(Loc.T("单步失败：{0}", DiagnosticExport.Redact(ex.Message)));
         }
     }
 
@@ -793,9 +773,10 @@ internal sealed partial class AgentRuntime
         }
         catch (Exception ex)
         {
+            var safe = DiagnosticExport.Redact(ex.Message);
             _dualStatus = continueRun
-                ? Loc.T("继续联机存档失败：{0}", ex.Message)
-                : Loc.T("邀请队友失败：{0}", ex.Message);
+                ? Loc.T("继续联机存档失败：{0}", safe)
+                : Loc.T("邀请队友失败：{0}", safe);
             _dualLaunchOutcome = DualLaunchOutcome.Failed;
         }
         finally
@@ -820,34 +801,47 @@ internal sealed partial class AgentRuntime
 
     private async Task CompanionEntryAsync(CancellationToken cancellationToken)
     {
-        var joined = await DualInstanceCoordinator.RunCompanionBootstrapAsync(
-            cancellationToken,
-            _externalCompanion,
-            () => _companionAutoStartSuppressed);
-        if (!joined)
-        {
-            SetStatus(Loc.T("同伴实例加入大厅失败"));
-            return;
-        }
-        await _companionControlGate.WaitAsync(cancellationToken);
         try
         {
-            _companionReady = true;
-            if (!_companionAutoStartSuppressed && !_externalCompanion)
+            var joined = await DualInstanceCoordinator.RunCompanionBootstrapAsync(
+                cancellationToken,
+                _externalCompanion,
+                () => _companionAutoStartSuppressed);
+            if (!joined)
             {
-                StartAutoPlay();
+                SetStatus(Loc.T("同伴实例加入大厅失败"));
+                return;
             }
-            else
+            await _companionControlGate.WaitAsync(cancellationToken);
+            try
             {
-                // External-takeover launch: this process is a seat an outside agent drives. A
-                // companion window has no overlay (ModEntry skips it for companions), so the route is
-                // reported where it can actually be observed: play_phase stays "paused" with zero
-                // model requests, and the host window's dual status names the route.
-                SetStatus(Loc.T("等待外部接管：队友窗口已就绪，未自动开始游玩。"));
-                NoteEvent(Status);
+                _companionReady = true;
+                if (!_companionAutoStartSuppressed && !_externalCompanion)
+                {
+                    StartAutoPlay();
+                }
+                else
+                {
+                    // External-takeover launch: this process is a seat an outside agent drives. A
+                    // companion window has no overlay (ModEntry skips it for companions), so the route is
+                    // reported where it can actually be observed: play_phase stays "paused" with zero
+                    // model requests, and the host window's dual status names the route.
+                    SetStatus(Loc.T("等待外部接管：队友窗口已就绪，未自动开始游玩。"));
+                    NoteEvent(Status);
+                }
             }
+            finally { _companionControlGate.Release(); }
         }
-        finally { _companionControlGate.Release(); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            var safe = DiagnosticExport.Redact(ex.Message);
+            Log.Warn($"{LogPrefix} Companion bootstrap failed: {safe}");
+            SetStatus(Loc.T("同伴实例加入大厅失败"));
+            NoteEvent("companion entry failed: " + safe);
+        }
     }
 
     private async Task ObservePlayCompletionAsync(Task task, PlaySessionIdentity identity)
@@ -869,11 +863,12 @@ internal sealed partial class AgentRuntime
             {
                 if (!IsCurrentPlaySessionLocked(identity)) return;
 
-                Log.Warn($"{LogPrefix} Auto-play session ended: {ex.Message}");
+                var safe = DiagnosticExport.Redact(ex.Message);
+                Log.Warn($"{LogPrefix} Auto-play session ended: {safe}");
                 ClassifyStop(ex, ModelRoleNames.Play);
                 _requestingModel = false;
-                if (PlayPhase == "paused") SetStatus(Loc.T("自动游玩已停止：{0}", DiagnosticExport.Redact(ex.Message)));
-                NoteEvent("stop " + (_stopKind ?? "failed") + ": " + ex.Message);
+                if (PlayPhase == "paused") SetStatus(Loc.T("自动游玩已停止：{0}", safe));
+                NoteEvent("stop " + (_stopKind ?? "failed") + ": " + safe);
             }
         }
     }
@@ -1146,10 +1141,15 @@ internal sealed partial class AgentRuntime
 
     public PlayerFacingView PlayerFacing()
     {
-        string? budget;
+        string? budget, stopKind, stopDetail;
         lock (_gate)
         {
             budget = _budgetGuard.CheckBudget();
+        }
+        lock (_playLifecycleGate)
+        {
+            stopKind = _stopKind;
+            stopDetail = _stopDetail;
         }
 
         return PlayerFacingSession.Compose(new PlayerFacingSnapshot
@@ -1169,8 +1169,8 @@ internal sealed partial class AgentRuntime
             WaitingForPlayer = _waitingForPlayer,
             RequestingModel = _requestingModel || _requestingModelStatus,
             FinishingSubmittedAction = PlayPhase == "stopping",
-            StopKind = _stopKind,
-            StopDetail = _stopDetail,
+            StopKind = stopKind,
+            StopDetail = stopDetail,
             UsageKnown = _sessionUsageKnown,
             SessionUsage = SessionUsage,
             SessionRequests = SessionRequests,
@@ -1184,11 +1184,17 @@ internal sealed partial class AgentRuntime
         IReadOnlyList<string> events;
         IReadOnlyList<ContextRequestStats> contextRequests;
         long contextPeak;
+        string? stopKind, stopDetail;
         lock (_gate)
         {
             events = _diagnosticEvents.ToArray();
             contextRequests = _contextRequests.ToArray();
             contextPeak = _contextPeak;
+        }
+        lock (_playLifecycleGate)
+        {
+            stopKind = _stopKind;
+            stopDetail = _stopDetail;
         }
 
         return DiagnosticExport.Render(new DiagnosticSnapshot
@@ -1199,8 +1205,8 @@ internal sealed partial class AgentRuntime
             Status = Status,
             DualStatus = DualStatus,
             TeamControlStatus = TeamControlStatus,
-            StopKind = _stopKind,
-            StopDetail = _stopDetail,
+            StopKind = stopKind,
+            StopDetail = stopDetail,
             ApiPrefix = HttpServer.Instance.Prefix,
             McpUrl = McpUrl,
             McpEnabled = McpRunning,
@@ -1222,18 +1228,24 @@ internal sealed partial class AgentRuntime
 
     private void SetModelTestFailure(ModelRoleTestRecord record)
     {
-        _stopKind = ModelRoleProbe.FailureKind(record.StatusCode, record.Error);
-        _stopDetail = DiagnosticExport.Redact(record.Error);
-        _stopRole = record.Role;
+        lock (_playLifecycleGate)
+        {
+            _stopKind = ModelRoleProbe.FailureKind(record.StatusCode, record.Error);
+            _stopDetail = DiagnosticExport.Redact(record.Error);
+            _stopRole = record.Role;
+        }
     }
 
     private void ClearModelTestFailure()
     {
-        if (PlayerFacingSession.ShouldClearModelTestFailure(_stopKind, _stopRole, ModelRoleNames.Play))
+        lock (_playLifecycleGate)
         {
-            _stopKind = null;
-            _stopDetail = null;
-            _stopRole = null;
+            if (PlayerFacingSession.ShouldClearModelTestFailure(_stopKind, _stopRole, ModelRoleNames.Play))
+            {
+                _stopKind = null;
+                _stopDetail = null;
+                _stopRole = null;
+            }
         }
     }
 
@@ -1254,9 +1266,12 @@ internal sealed partial class AgentRuntime
 
     private void SetStop(string kind, string message, string? role)
     {
-        _stopKind = kind;
-        _stopDetail = DiagnosticExport.Redact(message);
-        _stopRole = role;
+        lock (_playLifecycleGate)
+        {
+            _stopKind = kind;
+            _stopDetail = DiagnosticExport.Redact(message);
+            _stopRole = role;
+        }
     }
 
     private bool IsCurrentPlaySessionLocked(PlaySessionIdentity identity)

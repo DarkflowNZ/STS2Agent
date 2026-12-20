@@ -48,7 +48,8 @@ internal sealed partial class AgentRuntime
         var phase = _status == PlayPhases.RequestingModel || _status == PlayPhases.AskingJev ? StallPhase.RequestingModel
             : _status == PlayPhases.ReadingState ? StallPhase.ReadingState
             : _status == PlayPhases.WaitingForGame ? StallPhase.WaitingForGame : StallPhase.Other;
-        var elapsed = _phaseStartedAt == default ? TimeSpan.Zero : DateTimeOffset.UtcNow - _phaseStartedAt;
+        var startedTicks = Volatile.Read(ref _phaseStartedAtUtcTicks);
+        var elapsed = startedTicks == 0 ? TimeSpan.Zero : TimeSpan.FromTicks(DateTimeOffset.UtcNow.UtcTicks - startedTicks);
         return StallHintPolicy.Decide(phase, elapsed, screen, PlayRunning) switch
         {
             StallHint.MainMenuIdle => Loc.T("还没开始一局：AI 会自己选角出发，也可以你先开一局。"),

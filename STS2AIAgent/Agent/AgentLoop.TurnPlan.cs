@@ -70,7 +70,8 @@ internal sealed partial class AgentLoop
         try
         {
             using var baseline = JsonDocument.Parse(planStateJson);
-            if (!baseline.RootElement.TryGetProperty("screen", out var screen) || screen.GetString() != "COMBAT")
+            var baselineRoot = baseline.RootElement;
+            if (!baselineRoot.TryGetProperty("screen", out var screen) || screen.GetString() != "COMBAT")
                 return Receipt(TurnPlanStopReasons.IllegalAction);
 
             foreach (var step in plan.Then)
@@ -88,7 +89,14 @@ internal sealed partial class AgentLoop
                     break;
                 }
 
-                if (TurnPlanPolicy.Diverged(planStateJson, current) is { } diverged)
+                using var currentDoc = TryParseCompactFrame(current);
+                if (currentDoc == null)
+                {
+                    stop = TurnPlanStopReasons.ScreenChanged;
+                    break;
+                }
+
+                if (TurnPlanPolicy.Diverged(baselineRoot, currentDoc.RootElement) is { } diverged)
                 {
                     stop = diverged;
                     break;

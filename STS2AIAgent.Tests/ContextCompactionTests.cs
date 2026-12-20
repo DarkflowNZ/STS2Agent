@@ -65,6 +65,25 @@ internal static class ContextCompactionTests
         Assert.True(stats.Margin > 0);
     }
 
+    public static void ContextBudget_EvictsCompactionBeforeRunJournalDigest()
+    {
+        var messages = new List<LlmMessage>
+        {
+            LlmMessage.System("static rules", ContextPart.Static),
+            LlmMessage.System("RUN_JOURNAL_DIGEST:" + new string('j', 600), ContextPart.History),
+            LlmMessage.System("RECENT_COMPACTION:" + new string('c', 600), ContextPart.History),
+            LlmMessage.User("latest state", part: ContextPart.State)
+        };
+        // Window fits one History entry (~300 tokens) plus Static/State/reserve/margin, not both (~600 tokens).
+        var stats = ContextBudget.Prepare(messages, null, 700, 100, 1);
+        Assert.True(stats.Trimmed);
+        Assert.Equal(1, stats.RemovedMessages);
+        Assert.True(messages.Any(m => (m.Content ?? "").StartsWith("RUN_JOURNAL_DIGEST:", StringComparison.Ordinal)),
+            "RunJournalDigest (prefix-cached per run) must survive eviction ahead of per-turn ContextCompaction.");
+        Assert.False(messages.Any(m => (m.Content ?? "").StartsWith("RECENT_COMPACTION:", StringComparison.Ordinal)),
+            "Per-turn ContextCompaction should be evicted before RunJournalDigest.");
+    }
+
     public static void UsagePresenceAndCacheAreHonest()
     {
         using var noCache = JsonDocument.Parse("""{"usage":{"prompt_tokens":42,"completion_tokens":5}}""");

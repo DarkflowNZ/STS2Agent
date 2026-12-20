@@ -164,7 +164,7 @@ internal static partial class ActIndexValidator
     public static string? ReadWrongCardIdentifier(
         JsonElement args,
         int? optionIndex,
-        int? cardCid,
+        long? cardCid,
         int? cardIndex)
     {
         if (args.ValueKind != JsonValueKind.Object)

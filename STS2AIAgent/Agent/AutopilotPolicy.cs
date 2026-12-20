@@ -64,12 +64,23 @@ internal static class AutopilotPolicy
         try
         {
             using var document = JsonDocument.Parse(compactStateJson);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                return AutopilotDecision.None;
-            }
+            return Decide(document.RootElement, nonCombatOnlyEnabled, playerInstructionQueued);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            return AutopilotDecision.None;
+        }
+    }
 
+    internal static AutopilotDecision Decide(JsonElement root, bool nonCombatOnlyEnabled, bool playerInstructionQueued)
+    {
+        if (playerInstructionQueued || root.ValueKind != JsonValueKind.Object)
+        {
+            return AutopilotDecision.None;
+        }
+
+        try
+        {
             var screen = ReadString(root, "screen")?.Trim().ToUpperInvariant();
             var inCombat = ReadBool(root, "in_combat") == true;
             var actions = ReadStrings(root, "available_actions");

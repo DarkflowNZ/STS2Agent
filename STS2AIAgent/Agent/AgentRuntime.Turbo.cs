@@ -1,4 +1,5 @@
 using MegaCrit.Sts2.Core.Logging;
+using STS2AIAgent.Config;
 using STS2AIAgent.Game;
 
 namespace STS2AIAgent.Agent;
@@ -87,6 +88,7 @@ internal sealed partial class AgentRuntime
             return;
         }
 
+        var epoch = Volatile.Read(ref _turboEpoch);
         _ = Task.Run(async () =>
         {
             for (var attempt = 0; attempt < 120; attempt++)
@@ -94,11 +96,14 @@ internal sealed partial class AgentRuntime
                 try
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1));
-                    if (PlayRunning) return;
-                    var done = await GameThread.InvokeAsync(() => TurboController.RecoverAtStartup(stored), TurboGameThreadBudget, CancellationToken.None);
+                    if (PlayRunning || Volatile.Read(ref _turboEpoch) != epoch) return;
+                    var done = await GameThread.InvokeAsync(
+                        () => !PlayRunning && Volatile.Read(ref _turboEpoch) == epoch && TurboController.RecoverAtStartup(stored),
+                        TurboGameThreadBudget,
+                        CancellationToken.None);
                     if (done)
                     {
-                        PersistTurboOriginal(null);
+                        PersistTurboOriginal(null, expectedEpoch: epoch);
                         return;
                     }
                 }
@@ -110,17 +115,43 @@ internal sealed partial class AgentRuntime
         });
     }
 
-    private void PersistTurboOriginal(string? original)
+    private void PersistTurboOriginal(string? original, long? expectedEpoch = null)
     {
-        lock (_gate)
+        AgentSettings? snapshot = null;
+        var saved = true;
+        string? errorType = null;
+        lock (_settingsSaveGate)
         {
-            if (string.Equals(_settings.TurboRestoreFastMode, original, StringComparison.Ordinal))
+            lock (_gate)
             {
-                return;
+                if (expectedEpoch is { } expected && (PlayRunning || Volatile.Read(ref _turboEpoch) != expected))
+                {
+                    return;
+                }
+
+                if (string.Equals(_settings.TurboRestoreFastMode, original, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _settings.TurboRestoreFastMode = original;
+                snapshot = SettingsClone.Clone(_settings);
             }
 
-            _settings.TurboRestoreFastMode = original;
-            SaveSettingsQuietly();
+            try
+            {
+                _store.Save(snapshot);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                saved = false;
+                errorType = ex.GetType().Name;
+            }
+        }
+
+        if (!saved)
+        {
+            ReportQuietSettingsSaveFailure(errorType!);
         }
     }
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace STS2AIAgent.Agent;
@@ -112,7 +113,7 @@ internal sealed partial class AgentLoop
                 }
             }
 
-            return ReadInt(args, "card_index") != null || ReadInt(args, "card_cid") != null;
+            return ReadInt(args, "card_index") != null || ReadLong(args, "card_cid") != null;
         }
         catch (JsonException)
         {
@@ -223,11 +224,74 @@ internal sealed partial class AgentLoop
         return names;
     }
 
+    private static long? ReadLong(JsonDocument document, string name)
+    {
+        if (!document.RootElement.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number))
+        {
+            return number;
+        }
+
+        if (value.ValueKind == JsonValueKind.String && long.TryParse(
+                value.GetString()?.Trim(),
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var parsed))
+        {
+            return parsed;
+        }
+
+        return null;
+    }
+
+    private static string? TryExtractSettledStateJson(string? resultJson)
+    {
+        if (string.IsNullOrWhiteSpace(resultJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(resultJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("state", out var state)
+                && state.ValueKind == JsonValueKind.Object
+                ? state.GetRawText()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static JsonDocument? TryParseCompactFrame(string? compactJson)
+    {
+        if (string.IsNullOrWhiteSpace(compactJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonDocument.Parse(compactJson);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static string SerializeIndexError(
         ActIndexError error,
         string action,
         IReadOnlyList<string> legal,
-        int? cardCid,
+        long? cardCid,
         int? cardIndex,
         int? targetIndex,
         int? optionIndex,

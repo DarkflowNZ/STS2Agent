@@ -50,15 +50,15 @@ internal sealed class DiagnosticSnapshot
 internal static class DiagnosticExport
 {
     private static readonly Regex AuthorizationBearer = new(
-        @"(\bAuthorization\s*[""']?\s*[:=]\s*[""']?\s*Bearer\s+)[^\s,;""'}]+",
+        @"(\bAuthorization\s*\\?[""']?\s*[:=]\s*\\?[""']?\s*Bearer\s+)[^\s,;""'}\\#&]+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex BearerToken = new(
-        @"(\bBearer\s+)[^\s,;""'}]+",
+        @"(\bBearer\s+)[^\s,;""'}\\#&]+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex AuthorizationValue = new(
-        @"(\bAuthorization\s*[""']?\s*[:=]\s*[""']?(?>\s*))(?!Bearer\b)[^\r\n,;}&\]#""']+",
+        @"(\bAuthorization\s*\\?[""']?\s*[:=]\s*\\?[""']?(?>\s*))(?!Bearer\b)[^\r\n,;}&\]#""'\\]+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex UrlUserInfo = new(
@@ -75,13 +75,18 @@ internal static class DiagnosticExport
     private const string SensitiveName =
         @"(?<![A-Za-z0-9])(?:api[\s_-]*key|session[\s_-]*token|companion[\s_-]*session|access[\s_-]*token|refresh[\s_-]*token|client[\s_-]*secret|secret[\s_-]*access[\s_-]*key|password|secret|token|key)(?:[_-]?(?:key|id))?";
 
-    // A quoted value may contain spaces ("password": "my pass phrase"); mask it to its closing quote.
+    // A quoted value may contain spaces ("password": "my pass phrase") or be JSON-escaped
+    // (\"api_key\":\"secret\"); mask it to its matching closing quote.
+    private static readonly Regex EscapedQuotedSensitiveAssignment = new(
+        @"(" + SensitiveName + @"\s*\\?[""']?\s*(?:[:=]|%3[AD])\s*)(\\[""'])(?:(?!\2)[^\\\r\n]|\\(?![""']).)*\2",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex QuotedSensitiveAssignment = new(
-        @"(" + SensitiveName + @"\s*[""']?\s*(?:[:=]|%3[AD])\s*)([""'])(?:\\.|(?!\2)[^\\\r\n])*\2",
+        @"(" + SensitiveName + @"\s*\\?[""']?\s*(?:[:=]|%3[AD])\s*)([""'])(?:\\.|(?!\2)[^\\\r\n])*\2",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex SensitiveAssignment = new(
-        @"(" + SensitiveName + @"\s*[""']?\s*(?:[:=]|%3[AD])\s*[""']?)[^\s,;}&\]#""']+",
+        @"(" + SensitiveName + @"\s*\\?[""']?\s*(?:[:=]|%3[AD])\s*\\?[""']?)[^\s,;}&\]#""'\\]+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex SensitiveLabel = new(
@@ -161,6 +166,7 @@ internal static class DiagnosticExport
         redacted = AuthorizationValue.Replace(redacted, "$1***");
         redacted = UrlUserInfo.Replace(redacted, "$1***@");
         redacted = UrlSecretQuery.Replace(redacted, "$1***");
+        redacted = EscapedQuotedSensitiveAssignment.Replace(redacted, "$1$2***$2");
         redacted = QuotedSensitiveAssignment.Replace(redacted, "$1$2***$2");
         redacted = SensitiveAssignment.Replace(redacted, "$1***");
         redacted = SensitiveLabel.Replace(redacted, "$1***");

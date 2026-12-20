@@ -293,7 +293,7 @@ internal sealed partial class AgentRuntime
         }
         catch (Exception ex)
         {
-            return Loc.T("快速判断连接失败：{0}", ex.Message) + $" · {stopwatch.ElapsedMilliseconds} ms";
+            return Loc.T("快速判断连接失败：{0}", DiagnosticExport.Redact(ex.Message)) + $" · {stopwatch.ElapsedMilliseconds} ms";
         }
     }
 }

@@ -83,6 +83,31 @@ internal static class TurnPlanVectorTests
         }
     }
 
+    public static void TurnPlan_OutOfRangeCidAndIndexRejected()
+    {
+        const string json = """
+            {
+              "action": "play_card",
+              "card_cid": "4294967296",
+              "card_index": "2147483648",
+              "target_index": "-2147483649",
+              "option_index": "99999999999"
+            }
+            """;
+        var plan = TurnPlanPolicy.Parse(json);
+        Assert.NotNull(plan.First);
+        Assert.Null(plan.First!.CardCid);
+        Assert.Null(plan.First.CardIndex);
+        Assert.Null(plan.First.TargetIndex);
+        Assert.Null(plan.First.OptionIndex);
+        Assert.True(plan.Warnings.Count >= 4, "Expected out-of-range warnings for card_cid and indices.");
+
+        const string validBigCid = """{"action":"play_card","card_cid":"4294967295","card_index":"1"}""";
+        var okPlan = TurnPlanPolicy.Parse(validBigCid);
+        Assert.Equal((uint?)uint.MaxValue, okPlan.First!.CardCid);
+        Assert.Equal(1, okPlan.First.CardIndex);
+    }
+
     private static void AssertStep(JsonElement expected, PlanStep? actual, string? label)
     {
         Assert.NotNull(actual);

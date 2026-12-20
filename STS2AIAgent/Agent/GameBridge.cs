@@ -377,17 +377,8 @@ internal sealed class GameBridge : IGameBridge
     /// </summary>
     private static async Task<ScreenshotGateLease?> ScreenshotGateLeaseAsync(CancellationToken cancellationToken)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        try
-        {
-            var acquired = await ScreenshotGate.WaitAsync(ScreenshotCaptureDeadline, timeout.Token).ConfigureAwait(true);
-            return acquired ? new ScreenshotGateLease(ScreenshotGate) : null;
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            // The gate wait's own deadline, not the caller giving up.
-            return null;
-        }
+        var acquired = await ScreenshotGate.WaitAsync(ScreenshotCaptureDeadline, cancellationToken).ConfigureAwait(false);
+        return acquired ? new ScreenshotGateLease(ScreenshotGate) : null;
     }
 
     /// <summary>Holds the capture gate and releases it exactly once, on every path out.</summary>

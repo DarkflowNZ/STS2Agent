@@ -119,14 +119,22 @@ internal static class McpProcessLauncher
         var start = new ProcessStartInfo
         {
             FileName = uv,
-            Arguments =
-                $"run sts2-network-mcp-server --host 127.0.0.1 --port {port} --path /mcp --api-base-url {api}",
             WorkingDirectory = mcpRoot,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        start.ArgumentList.Add("run");
+        start.ArgumentList.Add("sts2-network-mcp-server");
+        start.ArgumentList.Add("--host");
+        start.ArgumentList.Add("127.0.0.1");
+        start.ArgumentList.Add("--port");
+        start.ArgumentList.Add(port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        start.ArgumentList.Add("--path");
+        start.ArgumentList.Add("/mcp");
+        start.ArgumentList.Add("--api-base-url");
+        start.ArgumentList.Add(api);
         start.Environment["STS2_API_BASE_URL"] = api;
 
         Process process;
@@ -162,7 +170,7 @@ internal static class McpProcessLauncher
         bool ready;
         try
         {
-            ready = await WaitForHealthAsync(port, TimeSpan.FromSeconds(40), cancellationToken);
+            ready = await WaitForHealthAsync(process, port, TimeSpan.FromSeconds(40), cancellationToken);
         }
         catch
         {
@@ -212,9 +220,26 @@ internal static class McpProcessLauncher
 
         try
         {
+            process.CancelOutputRead();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            process.CancelErrorRead();
+        }
+        catch
+        {
+        }
+
+        try
+        {
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
+                process.WaitForExit(3000);
             }
         }
         catch
@@ -309,7 +334,7 @@ internal static class McpProcessLauncher
         return null;
     }
 
-    private static async Task<bool> WaitForHealthAsync(int port, TimeSpan timeout, CancellationToken cancellationToken)
+    private static async Task<bool> WaitForHealthAsync(Process process, int port, TimeSpan timeout, CancellationToken cancellationToken)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         var deadline = DateTime.UtcNow + timeout;
@@ -317,6 +342,10 @@ internal static class McpProcessLauncher
         while (DateTime.UtcNow < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (process.HasExited)
+            {
+                return false;
+            }
             try
             {
                 var json = await http.GetStringAsync(url, cancellationToken);
@@ -329,6 +358,10 @@ internal static class McpProcessLauncher
             {
             }
 
+            if (process.HasExited)
+            {
+                return false;
+            }
             await Task.Delay(400, cancellationToken);
         }
 

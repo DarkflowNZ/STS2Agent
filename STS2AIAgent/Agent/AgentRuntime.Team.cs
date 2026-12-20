@@ -56,12 +56,16 @@ internal sealed partial class AgentRuntime
         }
 
         var now = Environment.TickCount64;
-        if (_teammateStatusRefreshing || now - _teammateStatusAtMs < TeammateStatusRefreshMs)
+        if (now - Volatile.Read(ref _teammateStatusAtMs) < TeammateStatusRefreshMs)
         {
             return;
         }
 
-        _teammateStatusRefreshing = true;
+        if (Interlocked.CompareExchange(ref _teammateStatusRefreshing, 1, 0) != 0)
+        {
+            return;
+        }
+
         _ = Task.Run(async () =>
         {
             try
@@ -72,8 +76,8 @@ internal sealed partial class AgentRuntime
             }
             finally
             {
-                _teammateStatusAtMs = Environment.TickCount64;
-                _teammateStatusRefreshing = false;
+                Volatile.Write(ref _teammateStatusAtMs, Environment.TickCount64);
+                Volatile.Write(ref _teammateStatusRefreshing, 0);
             }
         });
     }
@@ -99,12 +103,12 @@ internal sealed partial class AgentRuntime
     public async Task SendTeamMessageAsync(string text, TeamIntent? intent, CancellationToken cancellationToken)
     {
         if (!await _teamMessageGate.WaitAsync(0, cancellationToken)) return;
-        // Stamp before flipping the flag the status line reads: a pending message never renders
-        // with a stale/zero start.
-        Volatile.Write(ref _teamMessageStartedAtMs, Environment.TickCount64);
-        _teamMessagePending = true;
         try
         {
+            // Stamp before flipping the flag the status line reads: a pending message never renders
+            // with a stale/zero start.
+            Volatile.Write(ref _teamMessageStartedAtMs, Environment.TickCount64);
+            _teamMessagePending = true;
             if (_dualLaunching) throw new InvalidOperationException(Loc.T("正在组队，请等待连接完成后发送消息。"));
             var connection = LocalDualInstanceLauncher.Connection
                 ?? throw new InvalidOperationException(Loc.T("请先邀请 AI 队友。此处消息只发送给本次邀请的队友。"));
@@ -118,7 +122,7 @@ internal sealed partial class AgentRuntime
         }
         catch (Exception ex)
         {
-            _teamStatus = Loc.T("队伍消息未确认完成：{0}", ex.Message);
+            _teamStatus = Loc.T("队伍消息未确认完成：{0}", DiagnosticExport.Redact(ex.Message));
         }
         finally
         {

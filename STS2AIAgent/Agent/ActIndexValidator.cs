@@ -88,7 +88,7 @@ internal static partial class ActIndexValidator
     /// naming <c>card_cid</c> and the valid hand IDs (with a swap hint if it matches a hand index).
     /// </summary>
     public static ActIndexError? ResolveCardCid(
-        int? cardCid,
+        long? cardCid,
         string compactStateJson,
         out int? resolvedIndex)
     {
@@ -99,6 +99,7 @@ internal static partial class ActIndexValidator
         }
 
         var (validIndices, validCids, cidToIndex) = ReadHandIdentifiers(compactStateJson);
+        var validCidsForError = validCids.Where(value => value <= int.MaxValue).Select(value => (int)value).ToArray();
         if (cid < 0)
         {
             return new ActIndexError(
@@ -106,9 +107,19 @@ internal static partial class ActIndexValidator
                 "invalid_request",
                 $"card_cid {cid} must be >= 0 (valid card_cid values: [{string.Join(", ", validCids)}]).",
                 "card_cid",
-                cid,
+                cid >= int.MinValue ? (int)cid : null,
                 HandCidPath,
-                validCids);
+                validCidsForError);
+        }
+
+        if (cid > uint.MaxValue)
+        {
+            return OutOfRange(
+                $"card_cid {cid} is out of range (must be 0..{uint.MaxValue}; valid card_cid values: [{string.Join(", ", validCids)}]).",
+                "card_cid",
+                null,
+                HandCidPath,
+                validCidsForError);
         }
 
         if (cidToIndex.TryGetValue((uint)cid, out var index))
@@ -117,15 +128,15 @@ internal static partial class ActIndexValidator
             return null;
         }
 
-        var swapHint = validIndices.Contains(cid)
+        var swapHint = cid <= int.MaxValue && validIndices.Contains((int)cid)
             ? $" (it matches hand index i={cid}; pass card_index={cid} or use card_cid from combat.hand[].cid: [{string.Join(", ", validCids)}])"
             : $" (valid card_cid values: [{string.Join(", ", validCids)}])";
         return OutOfRange(
             $"card_cid {cid} is not in the latest combat.hand[].cid{swapHint}.",
             "card_cid",
-            cid,
+            cid <= int.MaxValue ? (int)cid : null,
             HandCidPath,
-            validCids);
+            validCidsForError);
     }
 
     /// <summary>
@@ -151,7 +162,7 @@ internal static partial class ActIndexValidator
         int? optionIndex,
         string availableActionsJson,
         string compactStateJson,
-        int? cardCid = null,
+        long? cardCid = null,
         string? wrongCardId = null)
     {
         var requiresIndex = false;
@@ -808,15 +819,15 @@ internal static partial class ActIndexValidator
         return list;
     }
 
-    private static (IReadOnlyList<int> Indices, IReadOnlyList<int> Cids, Dictionary<uint, int> CidToIndex) ReadHandIdentifiers(string? compactStateJson)
+    private static (IReadOnlyList<int> Indices, IReadOnlyList<uint> Cids, Dictionary<uint, int> CidToIndex) ReadHandIdentifiers(string? compactStateJson)
     {
         var indices = new SortedSet<int>();
-        var cids = new SortedSet<int>();
+        var cids = new SortedSet<uint>();
         var cidToIndex = new Dictionary<uint, int>();
         using var document = TryParse(compactStateJson ?? string.Empty);
         if (document == null || !TryGetArray(document.RootElement, new[] { "combat", "hand" }, out var hand))
         {
-            return (Array.Empty<int>(), Array.Empty<int>(), cidToIndex);
+            return (Array.Empty<int>(), Array.Empty<uint>(), cidToIndex);
         }
 
         foreach (var card in hand.EnumerateArray())
@@ -831,11 +842,7 @@ internal static partial class ActIndexValidator
                 && cidProp.ValueKind == JsonValueKind.Number
                 && cidProp.TryGetUInt32(out var cid))
             {
-                if (cid <= int.MaxValue)
-                {
-                    cids.Add((int)cid);
-                }
-
+                cids.Add(cid);
                 cidToIndex.TryAdd(cid, index);
             }
         }

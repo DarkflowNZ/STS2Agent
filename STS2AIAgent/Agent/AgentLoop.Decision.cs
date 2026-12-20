@@ -142,7 +142,8 @@ internal sealed partial class AgentLoop
     private async Task<AgentTurnResult> PlayWithModelAsync(
         AgentSettings settings, ResolvedModel resolved, string stateJson, AgentTurnResult pending,
         CancellationToken cancellationToken, Action<string>? checkState, Action<string>? reportPhase,
-        (string Id, string Text)? playInstruction = null, PlayStrategy? strategy = null)
+        (string Id, string Text)? playInstruction = null, PlayStrategy? strategy = null,
+        JsonElement? parsedState = null)
     {
         var usage = pending.Usage;
         var requests = pending.RequestsSpent;
@@ -164,6 +165,7 @@ internal sealed partial class AgentLoop
                 // A slow or rejected Jev decision, or a configured pacing wait, must not hand the LLM its old frame.
                 settings = _settings();
                 stateJson = await _bridge.GetCompactStateJsonAsync(cancellationToken);
+                parsedState = null;
                 checkState?.Invoke(stateJson);
                 if (settings.NonCombatOnlyEnabled && NonCombatOnlyPolicy.IsCombatSnapshot(stateJson))
                 {
@@ -178,7 +180,9 @@ internal sealed partial class AgentLoop
             //   2. Per-screen guidance: PlaybookGuidance(screen), ScreenGuidance(screen).
             //   3. Floor/refreshable context: journal digest, planner strategy, team context.
             //   4. Per-step volatile state: vision, recent memory, player guidance, DynamicStateJson, ActNow.
-            var screen = PlaybookSections.ScreenOfCompactState(stateJson);
+            var screen = parsedState is { } root
+                ? PlaybookSections.ScreenOfCompactState(root)
+                : PlaybookSections.ScreenOfCompactState(stateJson);
             var screenLabel = string.IsNullOrWhiteSpace(screen) ? "UNKNOWN" : screen.Trim();
             var messages = new List<LlmMessage>
             {

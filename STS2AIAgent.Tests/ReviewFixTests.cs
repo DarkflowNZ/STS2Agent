@@ -139,6 +139,18 @@ internal static class ReviewFixTests
         }
     }
 
+    public static void Redact_MasksJsonEscapedApiKeyAndBearerToken()
+    {
+        var escaped = """{"error":"{\"api_key\":\"sk-escaped-secret-1234\",\"Authorization\":\"Bearer escaped-bearer-token\",\"ok\":false}"}""";
+        var redacted = DiagnosticExport.Redact(escaped);
+        Assert.False(redacted.Contains("sk-escaped-secret-1234", StringComparison.Ordinal), redacted);
+        Assert.False(redacted.Contains("escaped-bearer-token", StringComparison.Ordinal), redacted);
+
+        var escapedWithSpace = """{"error":"{\"password\":\"my secret pass\"}"}""";
+        var redactedPass = DiagnosticExport.Redact(escapedWithSpace);
+        Assert.False(redactedPass.Contains("my secret pass", StringComparison.Ordinal), redactedPass);
+    }
+
     public static void TimeoutArgumentIsFiniteAndCultureInvariant()
     {
         static double Read(string json) => ToolTimeout.ReadSeconds(JsonDocument.Parse(json).RootElement);

@@ -197,17 +197,19 @@ internal sealed partial class AgentLoop
         }
 
         var stateJson = ready.CompactJson;
+        using var stateDoc = TryParseCompactFrame(stateJson);
+        JsonElement? parsedState = stateDoc?.RootElement;
         settings = _settings();
         if (settings.NonCombatOnlyEnabled && NonCombatOnlyPolicy.IsCombatSnapshot(stateJson))
         {
             return WaitForCombat();
         }
 
-        var escape = await TryEscapeSandpitAsync(stateJson, cancellationToken, checkState, reportPhase);
+        var escape = await TryEscapeSandpitAsync(stateJson, cancellationToken, checkState, reportPhase, parsedState);
         if (escape != null) return escape;
         // Read before the forced-move check: queued player guidance must reach a model, not be skipped.
         var playInstruction = _peekPlayInstruction?.Invoke(stateJson);
-        var forced = await TryAutopilotAsync(stateJson, playInstruction != null, cancellationToken, checkState, reportPhase);
+        var forced = await TryAutopilotAsync(stateJson, playInstruction != null, cancellationToken, checkState, reportPhase, parsedState);
         if (forced != null) return forced;
 
         // Dual-layer mode: when a decider is wired in, Jev picks the concrete action and the LLM only
@@ -237,7 +239,7 @@ internal sealed partial class AgentLoop
         var strategy = dualLayerOn && _strategyStore is { } strategyStore ? strategyStore.Current : null;
         var resolved = settings.ResolvePlayModel();
         return await PlayWithModelAsync(settings, resolved, stateJson, pending, cancellationToken, checkState, reportPhase,
-            playInstruction, strategy);
+            playInstruction, strategy, parsedState);
     }
 
     internal static AgentTurnResult WaitForCombat(AgentTurnResult? spent = null) => new()
@@ -280,6 +282,7 @@ internal sealed partial class AgentLoop
         var readToolRounds = 0;
         var streamDemoted = false;
         var nudged = false;
+        var nudgeAllowed = true;
         var contextTrimmed = false;
         var firstPrimaryDispatched = false;
         var accumulatedUsage = initialUsage;
@@ -475,6 +478,7 @@ internal sealed partial class AgentLoop
                         var silent = string.IsNullOrWhiteSpace(completion.Content) && string.IsNullOrWhiteSpace(completion.Reasoning);
                         if (channel == ActChannel.StreamedTools && (silent || nudged))
                         {
+                            if (nudged) { TrimPriorNudgePair(messages); nudged = false; nudgeAllowed = false; }
                             channel = Demote(resolved, channel, messages);
                             streamDemoted = true;
                             continue;
@@ -482,7 +486,7 @@ internal sealed partial class AgentLoop
 
                         // Prose instead of a tool call: one short nudge on the same conversation keeps
                         // the provider's prefix cache, unlike a fresh re-send.
-                        if (!silent && !nudged)
+                        if (!silent && !nudged && nudgeAllowed)
                         {
                             nudged = true;
                             messages.Add(LlmMessage.Assistant(completion.Content, null, completion.Reasoning));
@@ -826,7 +830,7 @@ internal sealed partial class AgentLoop
             }
 
             var cardIndex = ReadInt(args, "card_index");
-            var cardCid = ReadInt(args, "card_cid");
+            var cardCid = ReadLong(args, "card_cid");
             var targetIndex = ReadInt(args, "target_index");
             var optionIndex = ReadInt(args, "option_index");
             var wrongCardId = ActIndexValidator.ReadWrongCardIdentifier(args.RootElement, optionIndex, cardCid, cardIndex);
@@ -888,8 +892,7 @@ internal sealed partial class AgentLoop
             catch (Exception) { }
             var currentSettings = _settings();
             uint? expectedCardCid = action == "play_card"
-                ? (ReadInt(args, "card_cid") is >= 0 and var explicitCid
-                    ? (uint)explicitCid
+                ? (cardCid is >= 0 and <= uint.MaxValue ? (uint)cardCid.Value
                     : cardIndex is >= 0 ? ReadCardCidAtIndex(compactJson, cardIndex.Value) : null)
                 : null;
             var expectedPotionId = action == "use_potion" && optionIndex is >= 0
@@ -951,7 +954,7 @@ internal sealed partial class AgentLoop
                 return (action, result, NoProgressPolicy.Fingerprint(latest), !settled, null);
             }
 
-            var settledState = await _bridge.GetCompactStateJsonAsync(cancellationToken);
+            var settledState = TryExtractSettledStateJson(result) ?? await _bridge.GetCompactStateJsonAsync(cancellationToken);
             checkState?.Invoke(settledState);
             return (action, result, NoProgressPolicy.Fingerprint(settledState), false, null);
         }

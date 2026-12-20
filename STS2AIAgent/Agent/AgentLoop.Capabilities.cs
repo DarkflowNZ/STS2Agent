@@ -121,9 +121,71 @@ internal sealed partial class AgentLoop
         if (next == ActChannel.ReplyJson)
         {
             AppendJsonActInstructions(messages);
+            RewriteToolHistoryForReplyJson(messages);
         }
 
         return next;
+    }
+
+    /// <summary>
+    /// Converts any prior native <c>tool_calls</c> assistant turns and <c>role: "tool"</c> results
+    /// into plain assistant/user text so a <see cref="ActChannel.ReplyJson"/> request sent with
+    /// <c>tools: null</c> is never rejected with HTTP 400.
+    /// </summary>
+    private static void RewriteToolHistoryForReplyJson(List<LlmMessage> messages)
+    {
+        Dictionary<string, string>? callNames = null;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var message = messages[i];
+            if (message.ToolCalls is { Count: > 0 } calls)
+            {
+                callNames ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var call in calls)
+                {
+                    if (!string.IsNullOrEmpty(call.Id))
+                    {
+                        callNames[call.Id] = call.Name;
+                    }
+                }
+
+                var callSummary = string.Join("\n", calls.Select(c => $"{c.Name}({c.ArgumentsJson})"));
+                var content = string.IsNullOrWhiteSpace(message.Content)
+                    ? callSummary
+                    : message.Content + "\n" + callSummary;
+                messages[i] = new LlmMessage
+                {
+                    Role = "assistant",
+                    Content = content,
+                    Reasoning = message.Reasoning,
+                    ContextPart = message.ContextPart
+                };
+            }
+            else if (string.Equals(message.Role, "tool", StringComparison.Ordinal))
+            {
+                var name = message.ToolCallId != null
+                    && callNames != null
+                    && callNames.TryGetValue(message.ToolCallId, out var resolvedName)
+                    ? resolvedName
+                    : "tool";
+                messages[i] = LlmMessage.User(
+                    $"Tool result ({name}):\n{message.Content ?? string.Empty}",
+                    part: message.ContextPart);
+            }
+        }
+    }
+
+    /// <summary>Removes the trailing prose-reply + <see cref="ActNowNudge"/> pair before demoting.</summary>
+    private static void TrimPriorNudgePair(List<LlmMessage> messages)
+    {
+        if (messages.Count >= 2
+            && string.Equals(messages[^1].Role, "user", StringComparison.Ordinal)
+            && string.Equals(messages[^1].Content, ActNowNudge, StringComparison.Ordinal)
+            && string.Equals(messages[^2].Role, "assistant", StringComparison.Ordinal)
+            && messages[^2].ToolCalls is not { Count: > 0 })
+        {
+            messages.RemoveRange(messages.Count - 2, 2);
+        }
     }
 
     private void NoteTruncation(ResolvedModel resolved, ActChannel channel)

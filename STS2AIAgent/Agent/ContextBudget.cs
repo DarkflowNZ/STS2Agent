@@ -28,53 +28,67 @@ internal static class ContextBudget
         var reserve = maxOutput is > 0 ? maxOutput.Value : DefaultOutputReserve;
         var margin = Math.Max(128L, window / 10L);
         var trimmed = previouslyTrimmed;
-        ContextRequestStats Estimate()
+
+        // Pre-compute per-message and tool-schema token estimates once so eviction runs in O(M).
+        var totals = new long[6]; // indexed by (int)ContextPart (0..5)
+        var messageSizes = new List<long>(messages.Count);
+        var messageParts = new List<ContextPart>(messages.Count);
+        var messageImages = new List<long>(messages.Count);
+        long images = 0;
+        long otherBase = 16 + Text(thinkingSuffix);
+        foreach (var message in messages)
         {
-            long state = 0, stat = 0, guidance = 0, history = 0, tool = 0, images = 0, other = 16 + Text(thinkingSuffix);
-            foreach (var message in messages)
-            {
-                var size = 12L + Text(message.Role) + Text(message.Content) + Text(message.ToolCallId) + Text(message.Reasoning);
-                if (message.ToolCalls != null)
-                    foreach (var call in message.ToolCalls)
-                        size += 16 + Text(call.Id) + Text(call.Name) + Text(call.ArgumentsJson);
-                if (message.ImageJpeg is { Length: > 0 } jpeg)
-                    images += 4096L + (jpeg.LongLength + 63) / 64;
-                var part = message.Role == "tool" || message.ToolCalls is { Count: > 0 }
-                    ? ContextPart.Tools : message.ContextPart;
-                switch (part)
-                {
-                    case ContextPart.State: state += size; break;
-                    case ContextPart.Static: stat += size; break;
-                    case ContextPart.Guidance: guidance += size; break;
-                    case ContextPart.History: history += size; break;
-                    case ContextPart.Tools: tool += size; break;
-                    default: other += size; break;
-                }
-            }
-            if (tools != null)
-                foreach (var schema in tools)
-                    tool += 24 + Text(schema.Name) + Text(schema.Description) + Text(JsonSerializer.Serialize(schema.Parameters));
-            return new ContextRequestStats(round, false, trimmed, window, reserve, margin,
-                state, stat, guidance, history, tool, images, other);
+            var size = 12L + Text(message.Role) + Text(message.Content) + Text(message.ToolCallId) + Text(message.Reasoning);
+            if (message.ToolCalls != null)
+                foreach (var call in message.ToolCalls)
+                    size += 16 + Text(call.Id) + Text(call.Name) + Text(call.ArgumentsJson);
+            var imageSize = message.ImageJpeg is { Length: > 0 } jpeg ? 4096L + (jpeg.LongLength + 63) / 64 : 0L;
+            var part = message.Role == "tool" || message.ToolCalls is { Count: > 0 }
+                ? ContextPart.Tools : message.ContextPart;
+            totals[(int)part] += size;
+            images += imageSize;
+            messageSizes.Add(size);
+            messageParts.Add(part);
+            messageImages.Add(imageSize);
         }
 
-        var stats = Estimate();
+        long toolSchemas = 0;
+        if (tools != null)
+            foreach (var schema in tools)
+                toolSchemas += 24 + Text(schema.Name) + Text(schema.Description) + Text(JsonSerializer.Serialize(schema.Parameters));
+        totals[(int)ContextPart.Tools] += toolSchemas;
+
+        long CurrentInput() => totals[(int)ContextPart.State] + totals[(int)ContextPart.Static]
+            + totals[(int)ContextPart.Guidance] + totals[(int)ContextPart.History]
+            + totals[(int)ContextPart.Tools] + images + otherBase + totals[(int)ContextPart.Other];
+
         var removedMessages = 0;
         long removedEstimate = 0;
-        while (stats.Input + reserve + margin > window)
+        while (CurrentInput() + reserve + margin > window)
         {
-            // Never remove a tool call, tool reply, reasoning echo, current facts or player input.
-            var index = messages.FindIndex(m => m.ContextPart == ContextPart.History
+            // Evict from the tail so per-turn ContextCompaction drops before the once-per-run RunJournalDigest
+            // prefix cache entry. Never remove a tool call, tool reply, reasoning echo, current facts or player input.
+            var index = messages.FindLastIndex(m => m.ContextPart == ContextPart.History
                 && m.Role != "tool" && m.ToolCalls is not { Count: > 0 });
             if (index < 0) break;
-            var before = stats.Input;
+            var removedSize = messageSizes[index];
+            var removedImage = messageImages[index];
+            totals[(int)messageParts[index]] -= removedSize;
+            images -= removedImage;
             messages.RemoveAt(index);
+            messageSizes.RemoveAt(index);
+            messageParts.RemoveAt(index);
+            messageImages.RemoveAt(index);
             trimmed = true;
-            stats = Estimate();
             removedMessages++;
-            removedEstimate += before - stats.Input;
+            removedEstimate += removedSize + removedImage;
         }
-        return stats with { RemovedMessages = removedMessages, RemovedEstimate = removedEstimate };
+
+        return new ContextRequestStats(round, false, trimmed, window, reserve, margin,
+            totals[(int)ContextPart.State], totals[(int)ContextPart.Static], totals[(int)ContextPart.Guidance],
+            totals[(int)ContextPart.History], totals[(int)ContextPart.Tools], images,
+            otherBase + totals[(int)ContextPart.Other],
+            RemovedMessages: removedMessages, RemovedEstimate: removedEstimate);
     }
 
     public static bool Fits(ContextRequestStats stats) =>

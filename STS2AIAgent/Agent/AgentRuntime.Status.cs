@@ -14,8 +14,8 @@ namespace STS2AIAgent.Agent;
 /// </remarks>
 internal sealed partial class AgentRuntime
 {
-    /// <summary>When the current in-flight phase started, so the status line can show elapsed time.</summary>
-    private DateTimeOffset _phaseStartedAt;
+    /// <summary>When the current in-flight phase started (UTC ticks, 0 when idle), so the status line can show elapsed time atomically.</summary>
+    private long _phaseStartedAtUtcTicks;
 
     private void SetStatus(string status)
     {
@@ -23,7 +23,7 @@ internal sealed partial class AgentRuntime
         _requestingModelStatus = false;
         // A settled status ends the phase clock with it: otherwise the elapsed counter would keep
         // growing beside a line that is no longer in flight.
-        _phaseStartedAt = default;
+        Volatile.Write(ref _phaseStartedAtUtcTicks, 0);
         RaiseChanged();
     }
 
@@ -37,7 +37,7 @@ internal sealed partial class AgentRuntime
         ClearIntent();
         _status = Loc.T("正在请求模型…");
         _requestingModelStatus = true;
-        _phaseStartedAt = DateTimeOffset.UtcNow;
+        Volatile.Write(ref _phaseStartedAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
         RaiseChanged();
     }
 
@@ -50,11 +50,11 @@ internal sealed partial class AgentRuntime
     /// Deliberately does not touch <c>_requestingModelStatus</c>: that flag feeds the player-facing
     /// "requesting the model" headline, and a turn reading state or waiting for the game is doing
     /// neither. The phase text itself is the status line; the elapsed counter rides
-    /// <c>_phaseStartedAt</c> alone.
+    /// <c>_phaseStartedAtUtcTicks</c> alone.
     /// </remarks>
     private void SetPlayPhase(string phase)
     {
-        _phaseStartedAt = DateTimeOffset.UtcNow;
+        Volatile.Write(ref _phaseStartedAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
         _status = phase;
         RaiseChanged();
     }
@@ -65,12 +65,13 @@ internal sealed partial class AgentRuntime
         get
         {
             var status = Status;
-            if (_phaseStartedAt == default)
+            var startedTicks = Volatile.Read(ref _phaseStartedAtUtcTicks);
+            if (startedTicks == 0)
             {
                 return status;
             }
 
-            var elapsed = DateTimeOffset.UtcNow - _phaseStartedAt;
+            var elapsed = TimeSpan.FromTicks(DateTimeOffset.UtcNow.UtcTicks - startedTicks);
             return elapsed.TotalSeconds < 2
                 ? status
                 : Loc.T("{0}（已等待 {1} 秒）", status, (int)elapsed.TotalSeconds);

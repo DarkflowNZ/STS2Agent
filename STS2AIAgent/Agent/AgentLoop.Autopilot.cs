@@ -23,7 +23,8 @@ internal sealed partial class AgentLoop
         bool playerInstructionQueued,
         CancellationToken token,
         Action<string>? checkState,
-        Action<string>? reportPhase)
+        Action<string>? reportPhase,
+        JsonElement? parsedState = null)
     {
         var settings = _settings();
         if (!settings.AutopilotEnabled)
@@ -37,7 +38,9 @@ internal sealed partial class AgentLoop
             return null;
         }
 
-        var decision = AutopilotPolicy.Decide(stateJson, settings.NonCombatOnlyEnabled, playerInstructionQueued);
+        var decision = parsedState is { } root
+            ? AutopilotPolicy.Decide(root, settings.NonCombatOnlyEnabled, playerInstructionQueued)
+            : AutopilotPolicy.Decide(stateJson, settings.NonCombatOnlyEnabled, playerInstructionQueued);
         if (!decision.ShouldAct)
         {
             return null;

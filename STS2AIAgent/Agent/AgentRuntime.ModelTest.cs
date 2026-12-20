@@ -284,34 +284,50 @@ internal sealed partial class AgentRuntime
         var expectedFingerprint = ModelRoleProbe.Fingerprint(resolved);
         var changed = false;
         AgentSettings? snapshot = null;
-        lock (_gate)
+        string? saveError = null;
+        lock (_settingsSaveGate)
         {
-            var current = _settings;
-            var model = current.FindModel(resolved.Model.Id);
-            var endpoint = model == null ? null : current.FindEndpoint(model.EndpointId);
-            if (model == null || endpoint == null)
+            lock (_gate)
+            {
+                var current = _settings;
+                var model = current.FindModel(resolved.Model.Id);
+                var endpoint = model == null ? null : current.FindEndpoint(model.EndpointId);
+                if (model == null || endpoint == null)
+                {
+                    return;
+                }
+
+                var route = new ResolvedModel(endpoint, model);
+                if (!string.Equals(ModelRoleProbe.Fingerprint(route), expectedFingerprint, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                changed = channel == ActChannel.StreamedTools
+                    ? ProviderCapability.MarkStreamToolArgsUnsupported(current, route)
+                    : ProviderCapability.MarkToolArgsUnsupported(current, route);
+                if (changed)
+                {
+                    snapshot = SettingsClone.Clone(current);
+                }
+            }
+
+            if (!changed || snapshot == null)
             {
                 return;
             }
 
-            var route = new ResolvedModel(endpoint, model);
-            if (!string.Equals(ModelRoleProbe.Fingerprint(route), expectedFingerprint, StringComparison.OrdinalIgnoreCase))
+            try
             {
-                return;
+                // Written under _settingsSaveGate (same lock as SaveSettings and TestModelCoreAsync)
+                // using an isolated snapshot: this learning happens mid-turn and must not cancel the
+                // strategy refresh or mutate live collections off-lock.
+                _store.Save(snapshot);
             }
-
-            changed = channel == ActChannel.StreamedTools
-                ? ProviderCapability.MarkStreamToolArgsUnsupported(current, route)
-                : ProviderCapability.MarkToolArgsUnsupported(current, route);
-            if (changed)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                snapshot = SettingsClone.Clone(current);
+                saveError = ex.Message;
             }
-        }
-
-        if (!changed || snapshot == null)
-        {
-            return;
         }
 
         if (channel != ActChannel.StreamedTools)
@@ -319,15 +335,9 @@ internal sealed partial class AgentRuntime
             NoteEvent("tool-call arguments arrive cut short even without streaming; act turns now answer as JSON in the reply");
         }
 
-        try
+        if (saveError != null)
         {
-            // Written straight through using an isolated snapshot instead of SaveSettings: this learning
-            // happens mid-turn and must not cancel the strategy refresh or mutate live collections off-lock.
-            _store.Save(snapshot);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            NoteEvent("stream capability could not be saved: " + ex.Message);
+            NoteEvent("stream capability could not be saved: " + DiagnosticExport.Redact(saveError));
         }
 
         RaiseChanged();

@@ -2695,6 +2695,97 @@ internal static class AgentLoopTests
             "a model request was dispatched without the live-reasoning callback");
     }
 
+    public static async Task DemoteToReplyJson_AfterReadToolRound_StripsToolRoleAndToolCalls()
+    {
+        var bridge = new FakeBridge();
+        var factory = new ScriptedClientFactory(new[]
+        {
+            // Round 1: read tool call (StreamedTools)
+            new LlmCompletion
+            {
+                ToolCalls = new[]
+                {
+                    new LlmToolCall { Id = "read_1", Name = "get_game_state", ArgumentsJson = "{}" }
+                }
+            },
+            // Round 2: truncated play_card on StreamedTools -> demotes to Tools
+            new LlmCompletion
+            {
+                ToolCalls = new[]
+                {
+                    new LlmToolCall { Id = "act_1", Name = "act", ArgumentsJson = """{"action":"play_card"}""" }
+                }
+            },
+            // Round 3: truncated play_card on Tools -> demotes to ReplyJson
+            new LlmCompletion
+            {
+                ToolCalls = new[]
+                {
+                    new LlmToolCall { Id = "act_2", Name = "act", ArgumentsJson = """{"action":"play_card"}""" }
+                }
+            },
+            // Round 4: ReplyJson request must carry no tools, no tool_calls, and no role="tool"
+            new LlmCompletion
+            {
+                Content = """{"action":"play_card","card_index":0,"reason":"finish"}"""
+            }
+        });
+
+        // Two enemies/cards so FillMissingIndex does not satisfy the truncated play_card.
+        bridge.CompactStateJson =
+            """{"screen":"COMBAT","available_actions":["play_card","end_turn"],"combat":{"hand":[{"i":0,"cid":10,"line":"Strike","playable":true,"targets":[0]},{"i":1,"cid":11,"line":"Defend","playable":true,"targets":[]}],"enemies":[{"i":0,"alive":true,"hittable":true}]}}""";
+
+        var loop = new AgentLoop(bridge, factory, AgentSettings.CreateDefault);
+        var result = await loop.PlayOnceAsync(CancellationToken.None);
+
+        Assert.Null(result.Error);
+        Assert.Equal("play_card", result.Acted);
+        Assert.Equal(4, factory.Requests.Count);
+        var replyJsonReq = factory.Requests[3];
+        Assert.Null(replyJsonReq.Tools);
+        Assert.True(replyJsonReq.Messages.All(m => !string.Equals(m.Role, "tool", StringComparison.Ordinal)),
+            "ReplyJson demotion must strip role='tool' messages.");
+        Assert.True(replyJsonReq.Messages.All(m => m.ToolCalls is not { Count: > 0 }),
+            "ReplyJson demotion must strip ToolCalls from assistant messages.");
+    }
+
+    public static async Task PlayCard_UintCardCidAboveIntMax_ResolvesCleanly()
+    {
+        const uint bigCid = (uint)int.MaxValue + 42u;
+        var bridge = new FakeBridge
+        {
+            CompactStateJson =
+                """{"screen":"COMBAT","available_actions":["play_card","end_turn"],"combat":{"hand":[{"i":0,"cid":12,"line":"Defend","playable":true,"targets":[]},{"i":1,"cid":BIGCID,"line":"Strike","playable":true,"targets":[0]}],"enemies":[{"i":0,"alive":true,"hittable":true}]}}"""
+                    .Replace("BIGCID", bigCid.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        };
+        LiveIntent? reported = null;
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion
+            {
+                ToolCalls = new[]
+                {
+                    new LlmToolCall
+                    {
+                        Id = "c1",
+                        Name = "act",
+                        ArgumentsJson = """{"action":"play_card","card_cid":BIGCID,"target_index":0,"reason":"big cid"}"""
+                            .Replace("BIGCID", bigCid.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    }
+                }
+            }
+        });
+        var loop = new AgentLoop(bridge, factory, AgentSettings.CreateDefault, reportIntent: intent => reported = intent);
+        var result = await loop.PlayOnceAsync(CancellationToken.None);
+
+        Assert.Null(result.Error);
+        Assert.Equal("play_card", result.Acted);
+        Assert.Equal(1, bridge.LastActCardIndex);
+        Assert.Equal(0, bridge.LastActTargetIndex);
+        Assert.NotNull(reported);
+        Assert.Equal(bigCid, reported!.CardCid);
+    }
+
     public static async Task ModelProbeStillReportsProviderFailure()
     {
         var factory = new ProbeClientFactory(_ => Task.FromException<string>(new OperationCanceledException("provider timeout")));

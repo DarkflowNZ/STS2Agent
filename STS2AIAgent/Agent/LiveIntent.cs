@@ -16,7 +16,7 @@ internal sealed record LiveIntent(
         var a = args.RootElement;
         var s = state.RootElement;
         var action = Text(a, "action") ?? "";
-        var cid = Number(a, "card_cid");
+        var cid = UIntNumber(a, "card_cid");
         var index = Number(a, "card_index");
         var target = Number(a, "target_index");
         string? cardName = null, targetName = null;
@@ -25,9 +25,9 @@ internal sealed record LiveIntent(
         {
             if (combat.TryGetProperty("hand", out var hand) && hand.ValueKind == JsonValueKind.Array)
                 foreach (var card in hand.EnumerateArray())
-                    if (cid != null ? Number(card, "cid") == cid : index != null && Number(card, "i") == index)
+                    if (cid != null ? UIntNumber(card, "cid") == cid : index != null && Number(card, "i") == index)
                     {
-                        cid = Number(card, "cid");
+                        cid = UIntNumber(card, "cid");
                         cardName = Text(card, "name") ?? Text(card, "line") ?? Text(card, "card_id");
                         enemyTarget = Text(card, "target") is "enemy" or "enemies";
                         break;
@@ -41,7 +41,7 @@ internal sealed record LiveIntent(
         var plan = TurnPlanPolicy.Parse(argumentsJson);
         var preview = plan.Then.Count == 0 ? "" : string.Join(" → ", new[] { action }
             .Concat(plan.Then.Select(step => step.Action)).Select(PlayerLabels.Action));
-        return new(action, cid is >= 0 ? (uint)cid.Value : null, cardName, target, targetName,
+        return new(action, cid, cardName, target, targetName,
             Clip(Text(a, "reason"), 120), Text(s, "screen") ?? "UNKNOWN", now) { PlanPreview = preview };
     }
 
@@ -49,6 +49,8 @@ internal sealed record LiveIntent(
         && value.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
     internal static int? Number(JsonElement value, string key) => value.ValueKind == JsonValueKind.Object
         && value.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var n) ? n : null;
+    internal static uint? UIntNumber(JsonElement value, string key) => value.ValueKind == JsonValueKind.Object
+        && value.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetUInt32(out var n) ? n : null;
     private static string? Clip(string? text, int max)
     {
         if (text is null) return null;
