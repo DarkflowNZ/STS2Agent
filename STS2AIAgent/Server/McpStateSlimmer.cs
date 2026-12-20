@@ -34,23 +34,21 @@ internal static class McpStateSlimmer
         try
         {
             var parsed = JsonNode.Parse(compactStateJson);
-            if (parsed is not JsonObject obj) return compactStateJson;
-            if (IsRawFallback(obj)) return compactStateJson;
+            if (parsed is not JsonObject obj || IsRawFallback(obj)) return compactStateJson;
+            PromptStateDiet.ApplyInPlace(obj, McpDietRules);
+            return obj.ToJsonString(CompactJson);
         }
         catch (JsonException)
         {
             return compactStateJson;
         }
-
-        return PromptStateDiet.Apply(compactStateJson, McpDietRules);
     }
 
-    internal static JsonObject? SlimStateObject(JsonObject? state)
+    internal static bool SlimStateObjectInPlace(JsonObject? state)
     {
-        if (state is null) return null;
-        if (IsRawFallback(state)) return state;
-        var slimmed = PromptStateDiet.Apply(state.ToJsonString(CompactJson), McpDietRules);
-        return JsonNode.Parse(slimmed) as JsonObject;
+        if (state is null || IsRawFallback(state)) return false;
+        PromptStateDiet.ApplyInPlace(state, McpDietRules);
+        return true;
     }
 
     internal static bool IsRawFallback(JsonObject state) =>
@@ -103,28 +101,29 @@ internal sealed class McpSessionDedup
 
     public string ApplyToStateJson(string? sessionId, string? compactStateJson, bool fullState = false)
     {
-        var slimmed = McpStateSlimmer.SlimCompactState(compactStateJson);
-        if (string.IsNullOrWhiteSpace(slimmed)) return slimmed;
+        if (compactStateJson is null) return string.Empty;
+        if (string.IsNullOrWhiteSpace(compactStateJson)) return compactStateJson;
 
         JsonNode? root;
         try
         {
-            root = JsonNode.Parse(slimmed);
+            root = JsonNode.Parse(compactStateJson);
         }
         catch (JsonException)
         {
-            return slimmed;
+            return compactStateJson;
         }
 
-        if (root is not JsonObject stateObj || McpStateSlimmer.IsRawFallback(stateObj))
+        if (root is not JsonObject stateObj || !McpStateSlimmer.SlimStateObjectInPlace(stateObj))
         {
-            return slimmed;
+            return compactStateJson;
         }
 
+        var prepared = PrepareStateHashes(stateObj);
         lock (_gate)
         {
             var session = GetOrCreateSession(sessionId);
-            DedupStateInPlace(session, stateObj, fullState);
+            DedupStateInPlace(session, stateObj, prepared, fullState);
         }
 
         return stateObj.ToJsonString(McpStateSlimmer.CompactJson);
@@ -149,19 +148,18 @@ internal sealed class McpSessionDedup
             return waitResultJson;
         }
 
-        var slimmedState = McpStateSlimmer.SlimStateObject(stateObj);
-        if (slimmedState is null || McpStateSlimmer.IsRawFallback(slimmedState))
+        if (!McpStateSlimmer.SlimStateObjectInPlace(stateObj))
         {
             return waitResultJson;
         }
 
+        var prepared = PrepareStateHashes(stateObj);
         lock (_gate)
         {
             var session = GetOrCreateSession(sessionId);
-            DedupStateInPlace(session, slimmedState, fullState: false);
+            DedupStateInPlace(session, stateObj, prepared, fullState: false);
         }
 
-        obj["state"] = slimmedState;
         return obj.ToJsonString(McpStateSlimmer.CompactJson);
     }
 
@@ -190,80 +188,58 @@ internal sealed class McpSessionDedup
             return actResultJson;
         }
 
+        var pending = new List<(JsonObject State, PreparedStateHashes Hashes)>();
         var mutated = false;
-        lock (_gate)
+        if (!hasError && obj["plan"] is JsonObject)
         {
-            var session = GetOrCreateSession(sessionId);
-            if (!hasError && obj["plan"] is JsonObject)
+            if (obj["final_state"] is JsonObject finalState && McpStateSlimmer.SlimStateObjectInPlace(finalState))
             {
-                if (obj["final_state"] is JsonObject finalState)
-                {
-                    var slimFinal = McpStateSlimmer.SlimStateObject(finalState);
-                    if (slimFinal is not null && !McpStateSlimmer.IsRawFallback(slimFinal))
-                    {
-                        DedupStateInPlace(session, slimFinal, fullState: false);
-                        obj["final_state"] = slimFinal;
-                        mutated = true;
-                    }
-                    if (obj.Remove("state")) mutated = true;
-                }
-                else if (obj["state"] is JsonObject singlePlanState)
-                {
-                    var slimSingle = McpStateSlimmer.SlimStateObject(singlePlanState);
-                    if (slimSingle is not null && !McpStateSlimmer.IsRawFallback(slimSingle))
-                    {
-                        DedupStateInPlace(session, slimSingle, fullState: false);
-                        obj["state"] = slimSingle;
-                        mutated = true;
-                    }
-                }
+                pending.Add((finalState, PrepareStateHashes(finalState)));
+                obj.Remove("state");
+                mutated = true;
             }
-            else if (!hasError)
+            else if (obj["state"] is JsonObject singlePlanState && McpStateSlimmer.SlimStateObjectInPlace(singlePlanState))
             {
-                if (obj["state"] is JsonObject stateObj)
-                {
-                    var slimState = McpStateSlimmer.SlimStateObject(stateObj);
-                    if (slimState is not null && !McpStateSlimmer.IsRawFallback(slimState))
-                    {
-                        DedupStateInPlace(session, slimState, fullState: false);
-                        obj["state"] = slimState;
-                        mutated = true;
-                    }
-
-                    if (obj["previous"] is JsonObject previous && previous.Remove("state"))
-                    {
-                        mutated = true;
-                    }
-                }
+                pending.Add((singlePlanState, PrepareStateHashes(singlePlanState)));
+                mutated = true;
             }
+        }
+        else if (!hasError && obj["state"] is JsonObject stateObj && McpStateSlimmer.SlimStateObjectInPlace(stateObj))
+        {
+            pending.Add((stateObj, PrepareStateHashes(stateObj)));
+            if (obj["previous"] is JsonObject previous) previous.Remove("state");
+            mutated = true;
+        }
 
-            if (obj["reconciliation"] is JsonObject recon && recon["state"] is JsonObject reconState)
+        if (obj["reconciliation"] is JsonObject recon && recon["state"] is JsonObject reconState && McpStateSlimmer.SlimStateObjectInPlace(reconState))
+        {
+            pending.Add((reconState, PrepareStateHashes(reconState)));
+            mutated = true;
+        }
+
+        if (obj["plan"] is JsonObject planObj && planObj["steps"] is JsonArray steps)
+        {
+            foreach (var stepNode in steps)
             {
-                var slimRecon = McpStateSlimmer.SlimStateObject(reconState);
-                if (slimRecon is not null && !McpStateSlimmer.IsRawFallback(slimRecon))
+                if (stepNode is JsonObject stepObj
+                    && stepObj["reconciliation"] is JsonObject stepRecon
+                    && stepRecon["state"] is JsonObject stepReconState
+                    && McpStateSlimmer.SlimStateObjectInPlace(stepReconState))
                 {
-                    DedupStateInPlace(session, slimRecon, fullState: false);
-                    recon["state"] = slimRecon;
+                    pending.Add((stepReconState, PrepareStateHashes(stepReconState)));
                     mutated = true;
                 }
             }
+        }
 
-            if (obj["plan"] is JsonObject planObj && planObj["steps"] is JsonArray steps)
+        if (pending.Count > 0)
+        {
+            lock (_gate)
             {
-                foreach (var stepNode in steps)
+                var session = GetOrCreateSession(sessionId);
+                foreach (var (target, hashes) in pending)
                 {
-                    if (stepNode is JsonObject stepObj
-                        && stepObj["reconciliation"] is JsonObject stepRecon
-                        && stepRecon["state"] is JsonObject stepReconState)
-                    {
-                        var slimStepRecon = McpStateSlimmer.SlimStateObject(stepReconState);
-                        if (slimStepRecon is not null && !McpStateSlimmer.IsRawFallback(slimStepRecon))
-                        {
-                            DedupStateInPlace(session, slimStepRecon, fullState: false);
-                            stepRecon["state"] = slimStepRecon;
-                            mutated = true;
-                        }
-                    }
+                    DedupStateInPlace(session, target, hashes, fullState: false);
                 }
             }
         }
@@ -287,31 +263,35 @@ internal sealed class McpSessionDedup
 
         if (root is not JsonObject obj) return decideResultJson;
 
+        JsonObject? slimState = null;
+        PreparedStateHashes? preparedState = null;
+        if (obj["state"] is JsonObject stateObj && McpStateSlimmer.SlimStateObjectInPlace(stateObj))
+        {
+            slimState = stateObj;
+            preparedState = PrepareStateHashes(stateObj);
+        }
+
+        JsonObject? guidance = obj["scene_guidance"] as JsonObject;
+        string? guidanceHash = guidance is not null ? McpStateSlimmer.HashNode(guidance) : null;
+
         lock (_gate)
         {
             var session = GetOrCreateSession(sessionId);
-            if (obj["state"] is JsonObject stateObj)
+            if (slimState is not null && preparedState is { } prepared)
             {
-                var slimState = McpStateSlimmer.SlimStateObject(stateObj);
-                if (slimState is not null && !McpStateSlimmer.IsRawFallback(slimState))
-                {
-                    DedupStateInPlace(session, slimState, fullState: false);
-                    obj["state"] = slimState;
-                }
+                DedupStateInPlace(session, slimState, prepared, fullState: false);
             }
 
-            if (obj["scene_guidance"] is JsonObject guidance)
+            if (guidance is not null && guidanceHash is not null)
             {
-                var guidanceHash = McpStateSlimmer.HashNode(guidance);
                 if (string.Equals(session.LastGuidanceHash, guidanceHash, StringComparison.Ordinal))
                 {
-                    var slimGuidance = new JsonObject
+                    obj["scene_guidance"] = new JsonObject
                     {
                         ["screen"] = guidance["screen"]?.DeepClone(),
                         ["scene"] = guidance["scene"]?.DeepClone(),
                         ["guidance_unchanged"] = true,
                     };
-                    obj["scene_guidance"] = slimGuidance;
                 }
                 else
                 {
@@ -323,9 +303,62 @@ internal sealed class McpSessionDedup
         return obj.ToJsonString(McpStateSlimmer.CompactJson);
     }
 
-    private static void DedupStateInPlace(SessionState session, JsonObject state, bool fullState)
+    private readonly record struct PreparedStateHashes(
+        string? RunScope,
+        string? DeckHash,
+        int DeckGroups,
+        string? RelicDescHash,
+        string? AscensionHash,
+        List<(string Term, string DefText)>? GlossaryEntries);
+
+    private static PreparedStateHashes PrepareStateHashes(JsonObject state)
     {
         var runScope = ReadRunScope(state);
+        if (runScope is null) return default;
+
+        string? deckHash = null;
+        var deckGroups = 0;
+        string? relicHash = null;
+        string? ascHash = null;
+        if (state["run"] is JsonObject run)
+        {
+            if (run["deck"] is JsonArray deck && deck.Count > 0)
+            {
+                deckHash = McpStateSlimmer.HashNode(deck);
+                deckGroups = deck.Count;
+            }
+
+            if (run["relic_descriptions"] is JsonArray relicDescriptions && relicDescriptions.Count > 0)
+            {
+                var composite = new JsonArray(
+                    run["relics"]?.DeepClone(),
+                    run["relic_ids"]?.DeepClone(),
+                    relicDescriptions.DeepClone());
+                relicHash = McpStateSlimmer.HashNode(composite);
+            }
+
+            if (run["ascension_effects"] is JsonArray ascensionEffects && ascensionEffects.Count > 0)
+            {
+                ascHash = McpStateSlimmer.HashNode(ascensionEffects);
+            }
+        }
+
+        List<(string Term, string DefText)>? glossaryEntries = null;
+        if (state["glossary"] is JsonObject glossary && glossary.Count > 0)
+        {
+            glossaryEntries = new List<(string, string)>(glossary.Count);
+            foreach (var (term, defNode) in glossary)
+            {
+                glossaryEntries.Add((term, defNode?.ToJsonString(McpStateSlimmer.CompactJson) ?? "null"));
+            }
+        }
+
+        return new PreparedStateHashes(runScope, deckHash, deckGroups, relicHash, ascHash, glossaryEntries);
+    }
+
+    private static void DedupStateInPlace(SessionState session, JsonObject state, PreparedStateHashes hashes, bool fullState)
+    {
+        var runScope = hashes.RunScope;
         if (runScope is null)
         {
             session.ResetRun();
@@ -342,15 +375,13 @@ internal sealed class McpSessionDedup
 
         if (state["run"] is JsonObject run)
         {
-            if (run["deck"] is JsonArray deck && deck.Count > 0)
+            if (hashes.DeckHash is { } deckHash)
             {
-                var deckHash = McpStateSlimmer.HashNode(deck);
-                var deckGroups = deck.Count;
                 if (!fullState && string.Equals(session.DeckHash, deckHash, StringComparison.Ordinal))
                 {
                     run.Remove("deck");
                     run["deck_unchanged"] = true;
-                    run["deck_groups"] = deckGroups;
+                    run["deck_groups"] = hashes.DeckGroups;
                 }
                 else
                 {
@@ -362,13 +393,8 @@ internal sealed class McpSessionDedup
                 session.DeckHash = null;
             }
 
-            if (run["relic_descriptions"] is JsonArray relicDescriptions && relicDescriptions.Count > 0)
+            if (hashes.RelicDescHash is { } relicHash)
             {
-                var composite = new JsonArray(
-                    run["relics"]?.DeepClone(),
-                    run["relic_ids"]?.DeepClone(),
-                    relicDescriptions.DeepClone());
-                var relicHash = McpStateSlimmer.HashNode(composite);
                 if (!fullState && string.Equals(session.RelicDescHash, relicHash, StringComparison.Ordinal))
                 {
                     run.Remove("relic_descriptions");
@@ -384,9 +410,8 @@ internal sealed class McpSessionDedup
                 session.RelicDescHash = null;
             }
 
-            if (run["ascension_effects"] is JsonArray ascensionEffects && ascensionEffects.Count > 0)
+            if (hashes.AscensionHash is { } ascHash)
             {
-                var ascHash = McpStateSlimmer.HashNode(ascensionEffects);
                 if (!fullState && string.Equals(session.AscensionHash, ascHash, StringComparison.Ordinal))
                 {
                     run.Remove("ascension_effects");
@@ -420,16 +445,15 @@ internal sealed class McpSessionDedup
 
         if (state["glossary"] is JsonObject glossary)
         {
-            if (glossary.Count == 0)
+            if (hashes.GlossaryEntries is null || hashes.GlossaryEntries.Count == 0)
             {
                 session.Glossary.Clear();
             }
             else
             {
                 var toRemove = new List<string>();
-                foreach (var (term, defNode) in glossary)
+                foreach (var (term, defText) in hashes.GlossaryEntries)
                 {
-                    var defText = defNode?.ToJsonString(McpStateSlimmer.CompactJson) ?? "null";
                     if (!fullState
                         && session.Glossary.TryGetValue(term, out var previousDef)
                         && string.Equals(previousDef, defText, StringComparison.Ordinal))

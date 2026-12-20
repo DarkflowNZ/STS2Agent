@@ -25,9 +25,7 @@ internal static class LocalRequestGuard
         // Browsers omit Origin on a cross-site GET such as <img src=".../vision/screenshot">, but they
         // always label it with Sec-Fetch-Site. A request that is not same-origin or user-typed
         // ("none") came from some web page; local tools do not send the header at all.
-        if (!allowOrigin && !string.IsNullOrWhiteSpace(fetchSite) &&
-            !fetchSite.Trim().Equals("none", StringComparison.OrdinalIgnoreCase) &&
-            !fetchSite.Trim().Equals("same-origin", StringComparison.OrdinalIgnoreCase))
+        if (!allowOrigin && !IsAllowedFetchSite(fetchSite))
         {
             return false;
         }
@@ -36,7 +34,19 @@ internal static class LocalRequestGuard
         return string.IsNullOrWhiteSpace(host) || IsLoopbackHost(host, listeningPort);
     }
 
-    internal static bool IsLoopbackHost(string host, int listeningPort)
+    internal static bool IsAllowedFetchSite(string? fetchSite)
+    {
+        if (string.IsNullOrWhiteSpace(fetchSite))
+        {
+            return true;
+        }
+
+        var trimmed = fetchSite.Trim();
+        return trimmed.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Equals("same-origin", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsLoopbackHost(string host, int listeningPort, bool requirePort = false)
     {
         var value = host.Trim();
         string name;
@@ -77,7 +87,7 @@ internal static class LocalRequestGuard
 
         if (port == null)
         {
-            return true;
+            return !requirePort || listeningPort == 80;
         }
 
         return int.TryParse(port, System.Globalization.NumberStyles.None,

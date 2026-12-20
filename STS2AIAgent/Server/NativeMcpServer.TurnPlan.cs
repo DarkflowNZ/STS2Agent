@@ -45,10 +45,21 @@ internal sealed partial class NativeMcpServer
                 }
                 var resolved = TurnPlanPolicy.Resolve(step, current, requireCid: true);
                 if (!resolved.Ok) { stop = resolved.StopReason; stopDetail = resolved.Detail; break; }
-                dispatching = true;
-                var (result, _) = await ActOnceAsync(resolved.Action, resolved.CardIndex, step.CardCid is { } cid && cid <= int.MaxValue ? (int)cid : null,
-                    resolved.TargetIndex, resolved.OptionIndex, null, null, null, null, step.Reason,
-                    rawState: rawState, deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+                var (result, _, _) = await ActOnceAsync(
+                    resolved.Action,
+                    resolved.CardIndex,
+                    step.CardCid,
+                    resolved.TargetIndex,
+                    resolved.OptionIndex,
+                    null,
+                    null,
+                    null,
+                    null,
+                    step.Reason,
+                    rawState: rawState,
+                    cancellationToken,
+                    onBeforeDispatch: () => dispatching = true);
                 dispatching = false;
                 var payload = DeserializeOrEmpty(result);
                 results.Add(payload);

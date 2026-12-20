@@ -196,6 +196,66 @@ internal static class LocalSocketTransportTests
         Assert.Equal(callsBefore, handlerCalls, "Truncated request body must never be dispatched to the handler.");
     }
 
+    public static void StrictFramingRejectsInjectionClTeDuplicateClAndMalformedUri()
+    {
+        static LocalSocketHttpServer.ParsedRequest? Parse(string raw) =>
+            LocalSocketHttpServer.RequestParser.Parse(Encoding.Latin1.GetBytes(raw), Array.Empty<byte>(), 8080);
+
+        Assert.Null(Parse("GET / HTTP/1.1\nHost: 127.0.0.1:8080\r\n\r\n"));
+        Assert.Null(Parse("GET / HTTP/1.1\r\nX-Bad: a\nb\r\n\r\n"));
+        Assert.Null(Parse("GET / HTTP/1.1\r\nX-Bad: a\rb\r\n\r\n"));
+        Assert.Null(Parse("GET / HTTP/1.9\r\nHost: 127.0.0.1:8080\r\n\r\n"));
+        Assert.Null(Parse("POST / HTTP/1.1\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n"));
+        Assert.Null(Parse("POST / HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n"));
+        Assert.Null(Parse("POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n"));
+        Assert.Null(Parse("GET /%zz HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n"));
+        Assert.NotNull(Parse("GET /health HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n"));
+    }
+
+    public static async Task SlowlorisAndTrailerCapAreRefused()
+    {
+        using var server = new LocalSocketHttpServer(
+            new TcpListener(IPAddress.Loopback, 0).Tap(static l => l.Start()),
+            (context, token) => context.Response.CompleteAsync(),
+            readTimeout: TimeSpan.FromMilliseconds(150));
+        server.Start();
+        await Task.Delay(20);
+
+        // Slowloris: send partial headers and stall past readTimeout.
+        using (var tcp = new TcpClient())
+        {
+            await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+            await using var stream = tcp.GetStream();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("GET /health HTTP/1.1\r\nHost: 127.0.0.1"));
+            await stream.FlushAsync();
+            var buf = new byte[256];
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var read = await stream.ReadAsync(buf, cts.Token);
+            Assert.Contains("400", Encoding.ASCII.GetString(buf, 0, read));
+        }
+
+        // Chunked trailer line cap (> MaxTrailerLines).
+        using (var tcp = new TcpClient())
+        {
+            await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+            await using var stream = tcp.GetStream();
+            var sb = new StringBuilder("POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n");
+            for (var i = 0; i <= LocalSocketHttpServer.MaxTrailerLines; i++)
+            {
+                sb.Append("X-T").Append(i).Append(": v\r\n");
+            }
+            sb.Append("\r\n");
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()));
+            await stream.FlushAsync();
+            var buf = new byte[256];
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var read = await stream.ReadAsync(buf, cts.Token);
+            Assert.Contains("400", Encoding.ASCII.GetString(buf, 0, read));
+        }
+    }
+
+    private static T Tap<T>(this T value, Action<T> action) { action(value); return value; }
+
     private static async Task<LocalSocketHttpServer> StartServerAsync(Func<HttpRequestContext, CancellationToken, Task> handler)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);

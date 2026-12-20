@@ -153,6 +153,47 @@ internal static class EventPollingCoordinatorTests
         Assert.False(coordinator.IsGenerationCurrent(coordinator.CurrentGeneration));
     }
 
+    public static async Task NonShutdownOceDoesNotKillPollingLoop()
+    {
+        var polls = 0;
+        var coordinator = new EventPollingCoordinator(
+            _ =>
+            {
+                if (Interlocked.Increment(ref polls) == 1)
+                {
+                    throw new OperationCanceledException("Transient timeout OCE");
+                }
+
+                return Task.CompletedTask;
+            },
+            TimeSpan.FromMilliseconds(15));
+
+        coordinator.SetSubscriberCount(1);
+        coordinator.Start();
+        await WaitUntilAsync(() => Volatile.Read(ref polls) >= 2);
+        coordinator.Stop();
+    }
+
+    public static async Task WakeUpInterruptsLongDelay()
+    {
+        var polls = 0;
+        var coordinator = new EventPollingCoordinator(
+            _ =>
+            {
+                Interlocked.Increment(ref polls);
+                return Task.CompletedTask;
+            },
+            TimeSpan.FromSeconds(5));
+
+        coordinator.SetSubscriberCount(1);
+        coordinator.Start();
+        await WaitUntilAsync(() => Volatile.Read(ref polls) == 1);
+        await Task.Delay(20);
+        coordinator.WakeUp();
+        await WaitUntilAsync(() => Volatile.Read(ref polls) >= 2);
+        coordinator.Stop();
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);

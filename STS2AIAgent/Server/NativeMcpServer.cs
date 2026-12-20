@@ -62,9 +62,13 @@ internal sealed partial class NativeMcpServer
     private readonly DecisionLog? _decisions;
     private readonly StrategyStore? _strategyStore;
     private readonly Func<(bool DualLayer, bool JevConfigured)>? _dualLayerStatus;
+    private const int MaxBatchSize = 32;
+    private const int MaxSessionIdLength = 128;
+
     private sealed class SessionScope
     {
         public string? SessionId { get; set; }
+        public string ProtocolVersion { get; set; } = DefaultProtocolVersion;
     }
 
     private readonly McpSessionDedup _sessionDedup = new();
@@ -242,7 +246,7 @@ internal sealed partial class NativeMcpServer
             cancellationToken,
             request.GetHeader("Origin"),
             request.GetHeader("Host"));
-        await WriteHttpAsync(response, result);
+        await WriteHttpAsync(response, result, cancellationToken);
         return result.StatusCode;
     }
 
@@ -277,6 +281,11 @@ internal sealed partial class NativeMcpServer
         CancellationToken cancellationToken)
     {
         var scopedHeader = string.IsNullOrWhiteSpace(sessionHeader) ? null : sessionHeader.Trim();
+        if (scopedHeader != null && !IsValidSessionId(scopedHeader))
+        {
+            return RestError(400, "invalid_request", "Invalid Mcp-Session-Id header.");
+        }
+
         var scope = new SessionScope { SessionId = scopedHeader };
         _activeRequestSession.Value = scope;
         try
@@ -284,7 +293,7 @@ internal sealed partial class NativeMcpServer
             var method = (httpMethod ?? "POST").Trim().ToUpperInvariant();
             if (method == "OPTIONS")
             {
-                return new McpHttpResult { StatusCode = 204, SessionId = scope.SessionId };
+                return new McpHttpResult { StatusCode = 204, SessionId = scope.SessionId, ProtocolVersion = scope.ProtocolVersion };
             }
 
             if (method == "GET")
@@ -294,14 +303,16 @@ internal sealed partial class NativeMcpServer
 
             if (method == "DELETE")
             {
+                string? previousSessionId;
                 lock (_gate)
                 {
+                    previousSessionId = _sessionId;
                     if (scopedHeader == null || string.Equals(_sessionId, scopedHeader, StringComparison.Ordinal))
                     {
                         _sessionId = null;
                     }
                 }
-                _sessionDedup.ResetSession(scopedHeader);
+                _sessionDedup.ResetSession(scopedHeader ?? previousSessionId);
                 scope.SessionId = null;
 
                 return JsonResult(200, new { ok = true });
@@ -331,7 +342,18 @@ internal sealed partial class NativeMcpServer
             {
                 if (document.RootElement.ValueKind == JsonValueKind.Array)
                 {
-                    var batch = new List<object>();
+                    var length = document.RootElement.GetArrayLength();
+                    if (length == 0)
+                    {
+                        return RpcHttp(400, RpcError(null, -32600, "Invalid Request: empty batch."), accept, scope.SessionId);
+                    }
+
+                    if (length > MaxBatchSize)
+                    {
+                        return RpcHttp(400, RpcError(null, -32600, $"Invalid Request: batch exceeds {MaxBatchSize} items."), accept, scope.SessionId);
+                    }
+
+                    var batch = new List<object>(length);
                     foreach (var item in document.RootElement.EnumerateArray())
                     {
                         var outcome = await HandleMessageAsync(item, cancellationToken);
@@ -343,7 +365,7 @@ internal sealed partial class NativeMcpServer
 
                     if (batch.Count == 0)
                     {
-                        return new McpHttpResult { StatusCode = 202, SessionId = scope.SessionId };
+                        return new McpHttpResult { StatusCode = 202, SessionId = scope.SessionId, ProtocolVersion = scope.ProtocolVersion };
                     }
 
                     return RpcHttp(200, batch, accept, scope.SessionId);
@@ -352,7 +374,7 @@ internal sealed partial class NativeMcpServer
                 var single = await HandleMessageAsync(document.RootElement, cancellationToken);
                 if (single == null)
                 {
-                    return new McpHttpResult { StatusCode = 202, SessionId = scope.SessionId };
+                    return new McpHttpResult { StatusCode = 202, SessionId = scope.SessionId, ProtocolVersion = scope.ProtocolVersion };
                 }
 
                 return RpcHttp(200, single, accept, scope.SessionId);
@@ -394,41 +416,32 @@ internal sealed partial class NativeMcpServer
             switch (method)
             {
                 case "initialize":
-                    return new
-                    {
-                        jsonrpc = "2.0",
-                        id,
-                        result = Initialize(args)
-                    };
+                {
+                    var initResult = Initialize(args);
+                    return hasId ? new { jsonrpc = "2.0", id, result = initResult } : null;
+                }
                 case "notifications/initialized":
                 case "notifications/cancelled":
                     return hasId
                         ? new { jsonrpc = "2.0", id, result = new { } }
                         : null;
                 case "ping":
-                    return new { jsonrpc = "2.0", id, result = new { } };
+                    return hasId ? new { jsonrpc = "2.0", id, result = new { } } : null;
                 case "tools/list":
-                    return new
-                    {
-                        jsonrpc = "2.0",
-                        id,
-                        result = new { tools = ListTools() }
-                    };
+                    return hasId ? new { jsonrpc = "2.0", id, result = new { tools = ListTools() } } : null;
                 case "tools/call":
-                    return new
-                    {
-                        jsonrpc = "2.0",
-                        id,
-                        result = await CallToolAsync(args, cancellationToken)
-                    };
+                {
+                    var callResult = await CallToolAsync(args, cancellationToken);
+                    return hasId ? new { jsonrpc = "2.0", id, result = callResult } : null;
+                }
                 case "resources/list":
-                    return new { jsonrpc = "2.0", id, result = new { resources = ListSkillResources() } };
+                    return hasId ? new { jsonrpc = "2.0", id, result = new { resources = ListSkillResources() } } : null;
                 case "resources/read":
-                    return ReadSkillResource(id, args);
+                    return hasId ? ReadSkillResource(id, args) : null;
                 case "prompts/list":
-                    return new { jsonrpc = "2.0", id, result = new { prompts = Array.Empty<object>() } };
+                    return hasId ? new { jsonrpc = "2.0", id, result = new { prompts = Array.Empty<object>() } } : null;
                 case "logging/setLevel":
-                    return new { jsonrpc = "2.0", id, result = new { } };
+                    return hasId ? new { jsonrpc = "2.0", id, result = new { } } : null;
                 default:
                     if (method.StartsWith("notifications/", StringComparison.Ordinal))
                     {
@@ -465,6 +478,7 @@ internal sealed partial class NativeMcpServer
         if (_activeRequestSession.Value is { } scope)
         {
             scope.SessionId = newSession;
+            scope.ProtocolVersion = protocol;
         }
 
         return new
@@ -538,15 +552,20 @@ internal sealed partial class NativeMcpServer
                 new ApiException(400, "invalid_request", "Tool name is required.")));
         }
 
-        var arguments = ReadArguments(args);
         try
         {
-            var text = await ExecuteToolAsync(name, arguments, cancellationToken);
+            var arguments = ReadArguments(args);
+            var (text, isError) = await ExecuteToolAsync(name, arguments, cancellationToken);
             return new
             {
                 content = new[] { new { type = "text", text } },
-                isError = LooksLikeError(text)
+                isError
             };
+        }
+        catch (JsonException ex)
+        {
+            return ToolError(AgentErrorEnvelope.ToPayload(
+                new ApiException(400, "invalid_request", "Invalid tool arguments JSON: " + ex.Message)));
         }
         catch (OperationCanceledException)
         {
@@ -562,12 +581,12 @@ internal sealed partial class NativeMcpServer
 
     private static object RpcError(object? id, int code, string message)
     {
-        return new
+        return JsonSerializer.SerializeToElement(new
         {
             jsonrpc = "2.0",
             id,
             error = new { code, message }
-        };
+        }, JsonOptionsKeepingNulls);
     }
 
     private McpHttpResult RestError(int status, string code, string message)
@@ -585,7 +604,8 @@ internal sealed partial class NativeMcpServer
         {
             StatusCode = status,
             Body = JsonSerializer.Serialize(payload, JsonOptions),
-            SessionId = ActiveSession()
+            SessionId = ActiveSession(),
+            ProtocolVersion = ActiveProtocolVersion()
         };
     }
 
@@ -598,11 +618,12 @@ internal sealed partial class NativeMcpServer
             StatusCode = status,
             ContentType = sseOnly ? "text/event-stream" : "application/json; charset=utf-8",
             Body = sseOnly ? "event: message\ndata: " + json + "\n\n" : json,
-            SessionId = sessionId ?? ActiveSession()
+            SessionId = sessionId ?? ActiveSession(),
+            ProtocolVersion = ActiveProtocolVersion()
         };
     }
 
-    private static async Task WriteHttpAsync(HttpResponseData response, McpHttpResult result)
+    private static async Task WriteHttpAsync(HttpResponseData response, McpHttpResult result, CancellationToken cancellationToken = default)
     {
         response.StatusCode = result.StatusCode;
         if (!string.IsNullOrWhiteSpace(result.AllowOrigin))
@@ -629,10 +650,31 @@ internal sealed partial class NativeMcpServer
         response.ContentType = result.ContentType;
         response.ContentEncoding = Encoding.UTF8;
         response.ContentLength64 = bytes.LongLength;
-        await response.OutputStream.WriteAsync(bytes);
+        response.MarkStarted();
+        await response.OutputStream.WriteAsync(bytes, cancellationToken);
     }
 
     private string? ActiveSession() => _activeRequestSession.Value?.SessionId;
+
+    private string ActiveProtocolVersion() => _activeRequestSession.Value?.ProtocolVersion ?? DefaultProtocolVersion;
+
+    internal static bool IsValidSessionId(string sessionId)
+    {
+        if (sessionId.Length == 0 || sessionId.Length > MaxSessionIdLength)
+        {
+            return false;
+        }
+
+        foreach (var ch in sessionId)
+        {
+            if (ch is < (char)0x21 or > (char)0x7E)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static McpHttpResult StampAllowOrigin(McpHttpResult result, string? allowOrigin)
     {
@@ -755,7 +797,11 @@ internal sealed partial class NativeMcpServer
         }
 
         if (!Uri.TryCreate("http://" + hostHeader.Trim(), UriKind.Absolute, out var uri) ||
-            string.IsNullOrWhiteSpace(uri.Host))
+            string.IsNullOrWhiteSpace(uri.Host) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            uri.AbsolutePath != "/" ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment))
         {
             return false;
         }

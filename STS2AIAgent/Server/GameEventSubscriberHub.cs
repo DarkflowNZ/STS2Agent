@@ -59,21 +59,37 @@ internal sealed class GameEventSubscriberHub<T>
 
     public int Publish(T item)
     {
-        List<Channel<T>> stale = new();
+        List<long>? staleIds = null;
+        List<Channel<T>>? stale = null;
         lock (_gate)
         {
-            foreach (var (subscriberId, channel) in _subscribers.ToArray())
+            foreach (var (subscriberId, channel) in _subscribers)
             {
                 if (channel.Writer.TryWrite(item))
                 {
                     continue;
                 }
 
-                if (_subscribers.Remove(subscriberId, out var removed))
+                staleIds ??= new List<long>();
+                staleIds.Add(subscriberId);
+            }
+
+            if (staleIds != null)
+            {
+                stale = new List<Channel<T>>(staleIds.Count);
+                foreach (var subscriberId in staleIds)
                 {
-                    stale.Add(removed);
+                    if (_subscribers.Remove(subscriberId, out var removed))
+                    {
+                        stale.Add(removed);
+                    }
                 }
             }
+        }
+
+        if (stale == null)
+        {
+            return 0;
         }
 
         foreach (var channel in stale)

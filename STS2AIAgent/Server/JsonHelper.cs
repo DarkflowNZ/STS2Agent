@@ -23,6 +23,11 @@ internal static class JsonHelper
         return JsonSerializer.Serialize(value, Options);
     }
 
+    public static byte[] SerializeToUtf8Bytes<T>(T value)
+    {
+        return JsonSerializer.SerializeToUtf8Bytes(value, Options);
+    }
+
     public static ValueTask<T?> DeserializeAsync<T>(Stream stream, CancellationToken cancellationToken = default)
     {
         return JsonSerializer.DeserializeAsync<T>(stream, Options, cancellationToken);

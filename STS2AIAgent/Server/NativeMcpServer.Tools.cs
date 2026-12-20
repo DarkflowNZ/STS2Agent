@@ -20,60 +20,60 @@ namespace STS2AIAgent.Server;
 /// </remarks>
 internal sealed partial class NativeMcpServer
 {
-    private async Task<string> ExecuteToolAsync(string name, JsonElement arguments, CancellationToken cancellationToken)
+    private async Task<(string Text, bool IsError)> ExecuteToolAsync(string name, JsonElement arguments, CancellationToken cancellationToken)
     {
         switch (name)
         {
             case "health_check":
-                return JsonSerializer.Serialize(_health(), JsonOptions);
+                return (JsonSerializer.Serialize(_health(), JsonOptions), false);
             case "get_game_state":
-                return _sessionDedup.ApplyToStateJson(
+                return (_sessionDedup.ApplyToStateJson(
                     ActiveSession(),
                     await _bridge.GetCompactStateJsonAsync(cancellationToken),
-                    ReadBool(arguments, "full_state"));
+                    ReadBool(arguments, "full_state")), false);
             case "get_raw_game_state":
-                return await _bridge.GetRawStateJsonAsync(cancellationToken);
+                return (await _bridge.GetRawStateJsonAsync(cancellationToken), false);
             case "get_available_actions":
-                return await _bridge.GetAvailableActionsJsonAsync(cancellationToken);
+                return (await _bridge.GetAvailableActionsJsonAsync(cancellationToken), false);
             case "wait_until_actionable":
-                return await WaitUntilActionableJsonAsync(arguments, cancellationToken);
+                return (await WaitUntilActionableJsonAsync(arguments, cancellationToken), false);
             case "get_game_data_item":
-                return await _bridge.GetGameDataItemJsonAsync(
+                return (await _bridge.GetGameDataItemJsonAsync(
                     ReadString(arguments, "collection") ?? string.Empty,
                     ReadString(arguments, "item_id") ?? string.Empty,
-                    cancellationToken);
+                    cancellationToken), false);
             case "get_game_data_items":
-                return await _bridge.GetGameDataItemsJsonAsync(
+                return (await _bridge.GetGameDataItemsJsonAsync(
                     ReadString(arguments, "collection") ?? string.Empty,
                     GameDataFilter.ParseItemIds(ReadString(arguments, "item_ids")),
-                    cancellationToken);
+                    cancellationToken), false);
             case "get_relevant_game_data":
-                return await _bridge.GetRelevantGameDataJsonAsync(
+                return (await _bridge.GetRelevantGameDataJsonAsync(
                     ReadString(arguments, "collection") ?? string.Empty,
                     GameDataFilter.ParseItemIds(ReadString(arguments, "item_ids")),
-                    cancellationToken);
+                    cancellationToken), false);
             case "act":
                 return await ExecuteActAsync(arguments, cancellationToken);
             case "decide":
-                return await DecideJsonAsync(cancellationToken);
+                return (await DecideJsonAsync(cancellationToken), false);
             case "get_decision_log":
                 // The key is read inline so test_native_tool_alignment can see it: a delegated
                 // reader would be invisible to the argument-name comparison.
-                return _decisions?.RenderJson(Math.Clamp(ReadInt(arguments, "limit") ?? 50, 1, 200))
-                    ?? """{"decisions":[]}""";
+                return (_decisions?.RenderJson(Math.Clamp(ReadInt(arguments, "limit") ?? 50, 1, 200))
+                    ?? """{"decisions":[]}""", false);
             case "get_run_summary":
-                return await GetRunSummaryJsonAsync(cancellationToken);
+                return (await GetRunSummaryJsonAsync(cancellationToken), false);
             case "get_scene_guidance":
-                return await GetSceneGuidanceJsonAsync(cancellationToken);
+                return (await GetSceneGuidanceJsonAsync(cancellationToken), false);
             case "diff_state":
                 // The three keys are named here rather than inside the helper so the argument-name
                 // comparison in test_native_tool_alignment can see them.
-                return JsonSerializer.Serialize(
+                return (JsonSerializer.Serialize(
                     StateViews.BuildStateDiff(
                         ReadObject(arguments, "before"),
                         ReadObject(arguments, "after"),
                         Math.Clamp(ReadInt(arguments, "limit") ?? StateViews.MaxDiffEntries, 1, 200)),
-                    JsonOptionsKeepingNulls);
+                    JsonOptionsKeepingNulls), false);
             case "get_planner_briefing":
                 return await GetPlannerBriefingJsonAsync(cancellationToken);
             case "update_play_strategy":
@@ -84,11 +84,11 @@ internal sealed partial class NativeMcpServer
                     ReadString(arguments, "instructions"),
                     ReadObject(arguments, "option_hints"));
             default:
-                return JsonSerializer.Serialize(new
+                return (JsonSerializer.Serialize(new
                 {
                     error = AgentErrorEnvelope.ToPayload(
                         new ApiException(404, "unknown_tool", "Unknown tool '" + name + "'."))
-                }, JsonOptions);
+                }, JsonOptions), true);
         }
     }
 
@@ -124,22 +124,22 @@ internal sealed partial class NativeMcpServer
     /// A read-only briefing over one raw game snapshot, the live strategy, and this run's bounded
     /// decision log. The HTTP strategy route calls the same projection, so both MCP transports agree.
     /// </summary>
-    private async Task<string> GetPlannerBriefingJsonAsync(CancellationToken cancellationToken)
+    private async Task<(string Text, bool IsError)> GetPlannerBriefingJsonAsync(CancellationToken cancellationToken)
     {
         if (_strategyStore == null || _dualLayerStatus == null)
         {
-            return JsonSerializer.Serialize(new
+            return (JsonSerializer.Serialize(new
             {
                 error = AgentErrorEnvelope.ToPayload(
                     new ApiException(503, "unavailable", "The dual-layer strategy store is not bound on this instance."))
-            }, JsonOptions);
+            }, JsonOptions), true);
         }
 
         var stateJson = await _bridge.GetRawStateJsonAsync(cancellationToken);
         var status = _dualLayerStatus();
-        return JsonSerializer.Serialize(PlannerBriefingProjection.Build(
+        return (JsonSerializer.Serialize(PlannerBriefingProjection.Build(
             stateJson, _strategyStore.Current, status.DualLayer, status.JevConfigured, _decisions),
-            JsonOptionsKeepingNulls);
+            JsonOptionsKeepingNulls), false);
     }
 
     /// <summary>
@@ -147,15 +147,15 @@ internal sealed partial class NativeMcpServer
     /// client can nudge the posture without restating the instructions; a body with no recognizable
     /// field at all is rejected rather than stored as an empty strategy.
     /// </summary>
-    private string UpdatePlayStrategyJson(string? posture, string? goal, string? instructions, JsonElement? optionHints)
+    private (string Text, bool IsError) UpdatePlayStrategyJson(string? posture, string? goal, string? instructions, JsonElement? optionHints)
     {
         if (_strategyStore == null)
         {
-            return JsonSerializer.Serialize(new
+            return (JsonSerializer.Serialize(new
             {
                 error = AgentErrorEnvelope.ToPayload(
                     new ApiException(503, "unavailable", "The dual-layer strategy store is not bound on this instance."))
-            }, JsonOptions);
+            }, JsonOptions), true);
         }
 
         IReadOnlyDictionary<string, string>? hints = null;
@@ -178,20 +178,20 @@ internal sealed partial class NativeMcpServer
         var update = new PlayStrategyUpdate(posture, goal, instructions, hints);
         if (update.IsEmpty)
         {
-            return JsonSerializer.Serialize(new
+            return (JsonSerializer.Serialize(new
             {
                 error = AgentErrorEnvelope.ToPayload(
                     new ApiException(400, "invalid_request", "Provide at least one of posture, goal, instructions, or option_hints."))
-            }, JsonOptions);
+            }, JsonOptions), true);
         }
 
         // Merged inside the store's lock: a planner plan landing mid-call is kept, not reverted.
         _strategyStore.UpdateMerged(current => update.ApplyTo(current, "mcp"));
 
-        return JsonSerializer.Serialize(new
+        return (JsonSerializer.Serialize(new
         {
             strategy = JsonSerializer.Deserialize<JsonElement>(_strategyStore.Current.ToJson())
-        }, JsonOptionsKeepingNulls);
+        }, JsonOptionsKeepingNulls), false);
     }
 
     /// <summary>
@@ -242,37 +242,68 @@ internal sealed partial class NativeMcpServer
         // The state half of this tool's answer is the compact agent_view by default, exactly as
         // `act` answers; raw_state asks for the full payload instead.
         var rawState = ReadBool(arguments, "raw_state");
-        var stateJson = rawState
-            ? await _bridge.GetRawStateJsonAsync(cancellationToken)
-            : await _bridge.GetCompactStateJsonAsync(cancellationToken);
-        var actionsJson = await _bridge.GetAvailableActionsJsonAsync(cancellationToken);
-        var payload = JsonSerializer.Serialize(new
+        string payload;
+        if (rawState)
         {
-            actionable,
-            timeout_seconds = timeout.TotalSeconds,
-            state = DeserializeOrEmpty(stateJson),
-            actions = DeserializeOrEmptyArray(actionsJson)
-        }, JsonOptions);
+            var stateJson = await _bridge.GetRawStateJsonAsync(cancellationToken);
+            var actionsJson = await _bridge.GetAvailableActionsJsonAsync(cancellationToken);
+            payload = JsonSerializer.Serialize(new
+            {
+                actionable,
+                timeout_seconds = timeout.TotalSeconds,
+                state = DeserializeOrEmpty(stateJson),
+                actions = DeserializeOrEmptyArray(actionsJson)
+            }, JsonOptions);
+        }
+        else
+        {
+            var snapshotJson = await _bridge.GetActionSnapshotJsonAsync(cancellationToken);
+            using var snapshot = JsonDocument.Parse(string.IsNullOrWhiteSpace(snapshotJson) ? "{}" : snapshotJson);
+            payload = JsonSerializer.Serialize(new
+            {
+                actionable,
+                timeout_seconds = timeout.TotalSeconds,
+                state = ReadObjectOrEmpty(snapshot.RootElement, "state"),
+                actions = ReadArrayOrEmpty(snapshot.RootElement, "available_actions")
+            }, JsonOptions);
+        }
+
         return _sessionDedup.ApplyToWaitResultJson(ActiveSession(), payload, rawState);
     }
 
-    private async Task<string> ExecuteActAsync(JsonElement arguments, CancellationToken cancellationToken)
+    private async Task<(string Text, bool IsError)> ExecuteActAsync(JsonElement arguments, CancellationToken cancellationToken)
     {
         var action = ReadString(arguments, "action")?.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(action))
         {
-            return JsonSerializer.Serialize(new
+            return (JsonSerializer.Serialize(new
             {
                 error = AgentErrorEnvelope.ToPayload(
                     new ApiException(400, "invalid_request", "action is required"))
-            }, JsonOptions);
+            }, JsonOptions), true);
         }
 
         var cardIndex = ReadInt(arguments, "card_index");
-        var cardCid = ReadInt(arguments, "card_cid");
+        var cardCid = ReadUInt(arguments, "card_cid");
+        var rawCardCid = ReadLong(arguments, "card_cid");
+        if (rawCardCid is < 0)
+        {
+            return (JsonSerializer.Serialize(new
+            {
+                error = AgentErrorEnvelope.ToPayload(
+                    new ApiException(400, "invalid_request", $"card_cid {rawCardCid.Value} must be >= 0.")),
+                action,
+                card_cid = rawCardCid.Value
+            }, JsonOptions), true);
+        }
+
         var targetIndex = ReadInt(arguments, "target_index");
         var optionIndex = ReadInt(arguments, "option_index");
-        var wrongCardId = ActIndexValidator.ReadWrongCardIdentifier(arguments, optionIndex, cardCid, cardIndex);
+        var wrongCardId = ActIndexValidator.ReadWrongCardIdentifier(
+            arguments,
+            optionIndex,
+            cardCid is { } cidVal && cidVal <= int.MaxValue ? (int)cidVal : (cardCid.HasValue ? int.MaxValue : null),
+            cardIndex);
         var x = ReadInt(arguments, "x");
         var y = ReadInt(arguments, "y");
         var tool = ReadString(arguments, "tool");
@@ -286,21 +317,22 @@ internal sealed partial class NativeMcpServer
         var hasPlanSteps = arguments.TryGetProperty("then", out var thenElement)
             && thenElement.ValueKind == JsonValueKind.Array
             && thenElement.GetArrayLength() > 0;
-        var (result, planState) = await ActOnceAsync(action, cardIndex, cardCid, targetIndex, optionIndex, x, y, tool, mode, reason, rawState, cancellationToken,
+        var (result, planState, isError) = await ActOnceAsync(action, cardIndex, cardCid, targetIndex, optionIndex, x, y, tool, mode, reason, rawState, cancellationToken,
             settle: !hasPlanSteps, wrongCardId: wrongCardId);
         // The rest of a whole-turn plan (W3/W10): same rules as the in-game loop, step results
         // appended under `plan`; nothing is retried and a non-completed step ends it.
         var finalResult = planState == null ? result : await AppendPlanAsync(arguments, result, planState, rawState, cancellationToken);
-        return _sessionDedup.ApplyToActResultJson(ActiveSession(), finalResult, rawState);
+        return (_sessionDedup.ApplyToActResultJson(ActiveSession(), finalResult, rawState), isError);
     }
 
     /// <summary>
     /// One act through the legality check, index validation, dispatch and decision record. Returns
     /// the tool answer and the compact state the act was judged against (null when it was refused).
     /// </summary>
-    private async Task<(string Result, string? PlanState)> ActOnceAsync(
-        string action, int? cardIndex, int? cardCid, int? targetIndex, int? optionIndex, int? x, int? y,
-        string? tool, string? mode, string? reason, bool rawState, CancellationToken cancellationToken, bool settle = false, string? wrongCardId = null)
+    private async Task<(string Result, string? PlanState, bool IsError)> ActOnceAsync(
+        string action, int? cardIndex, uint? cardCid, int? targetIndex, int? optionIndex, int? x, int? y,
+        string? tool, string? mode, string? reason, bool rawState, CancellationToken cancellationToken,
+        bool settle = false, string? wrongCardId = null, Action? onBeforeDispatch = null)
     {
         // One state read for the legality check and for the validator: the descriptors and the
         // state's own available_actions come from the same walk, and now from the same frame, so a
@@ -322,30 +354,60 @@ internal sealed partial class NativeMcpServer
                     new { action, available_actions = legal })),
                 action,
                 available_actions = legal
-            }, JsonOptions), null);
+            }, JsonOptions), null, true);
         }
 
-        // A card named by its per-combat id wins over a position: positions shift as cards leave.
-        if (action == "play_card" && cardCid != null)
-        {
-            var cidError = ActIndexValidator.ResolveCardCid(cardCid, state.GetRawText(), out var resolvedCardIndex);
-            if (cidError != null)
-            {
-                return (JsonSerializer.Serialize(new
-                {
-                    error = AgentErrorEnvelope.ToPayload(cidError.ToApiException(action, legal)),
-                    action,
-                    card_cid = cardCid,
-                    card_index = cardIndex,
-                    target_index = targetIndex,
-                    option_index = optionIndex,
-                    x,
-                    y,
-                    tool
-                }, JsonOptions), null);
-            }
+        var planState = state.GetRawText();
 
-            cardIndex = resolvedCardIndex;
+        // A card named by its per-combat id wins over a position: positions shift as cards leave.
+        if (action == "play_card" && cardCid is { } cid)
+        {
+            if (cid <= int.MaxValue)
+            {
+                var cidError = ActIndexValidator.ResolveCardCid((int)cid, planState, out var resolvedCardIndex);
+                if (cidError != null)
+                {
+                    return (JsonSerializer.Serialize(new
+                    {
+                        error = AgentErrorEnvelope.ToPayload(cidError.ToApiException(action, legal)),
+                        action,
+                        card_cid = cardCid,
+                        card_index = cardIndex,
+                        target_index = targetIndex,
+                        option_index = optionIndex,
+                        x,
+                        y,
+                        tool
+                    }, JsonOptions), null, true);
+                }
+
+                cardIndex = resolvedCardIndex;
+            }
+            else
+            {
+                var resolved = TurnPlanPolicy.FindCardIndex(planState, cid);
+                if (resolved == null)
+                {
+                    return (JsonSerializer.Serialize(new
+                    {
+                        error = AgentErrorEnvelope.ToPayload(new ApiException(
+                            409,
+                            "invalid_target",
+                            $"card_cid {cid} is not in the latest combat.hand[].cid.",
+                            new { action, field = "card_cid", submitted = cid, available_actions = legal })),
+                        action,
+                        card_cid = cardCid,
+                        card_index = cardIndex,
+                        target_index = targetIndex,
+                        option_index = optionIndex,
+                        x,
+                        y,
+                        tool
+                    }, JsonOptions), null, true);
+                }
+
+                cardIndex = resolved;
+            }
         }
 
         var indexError = ActIndexValidator.Validate(
@@ -354,8 +416,8 @@ internal sealed partial class NativeMcpServer
             targetIndex,
             optionIndex,
             descriptors.GetRawText(),
-            state.GetRawText(),
-            cardCid,
+            planState,
+            cardCid is { } validatorCid && validatorCid <= int.MaxValue ? (int)validatorCid : null,
             wrongCardId);
         if (indexError != null)
         {
@@ -372,11 +434,10 @@ internal sealed partial class NativeMcpServer
                 x,
                 y,
                 tool
-            }, JsonOptions), null);
+            }, JsonOptions), null, true);
         }
 
-        var planState = state.GetRawText();
-
+        onBeforeDispatch?.Invoke();
         var result = await _bridge.ActAsync(
             action,
             cardIndex,
@@ -390,21 +451,21 @@ internal sealed partial class NativeMcpServer
             mode: mode,
             validateState: latest =>
             {
-                if (action == "play_card" && cardCid is >= 0 and var expectedCid
-                    && TurnPlanPolicy.FindCardIndex(latest, (uint)expectedCid) != cardIndex)
+                if (action == "play_card" && cardCid is { } expectedCid
+                    && TurnPlanPolicy.FindCardIndex(latest, expectedCid) != cardIndex)
                     throw new ApiException(409, "invalid_target", "The card moved before dispatch; read state again.");
             });
-        if (AgentErrorEnvelope.TryReadError(result, out _)) return (result, null);
+        if (AgentErrorEnvelope.TryReadError(result, out _)) return (result, null, true);
         _decisions?.Record(
             "native_mcp",
             action,
             string.IsNullOrWhiteSpace(reason) ? null : reason,
             // The act's own pre-action snapshot names the run, so this surface needs no runtime
             // singleton to attribute the decision to it.
-            runId: RunIdOf(state.GetRawText()));
+            runId: RunIdOf(state));
         if (!settle || !ActIndexValidator.IsUnsettled(result))
         {
-            return (result, planState);
+            return (result, planState, false);
         }
 
         var settled = await _bridge.WaitUntilActionableAsync(TimeSpan.FromSeconds(20), cancellationToken);
@@ -418,16 +479,16 @@ internal sealed partial class NativeMcpServer
             stable = settled,
             previous = DeserializeOrEmpty(result),
             state = DeserializeOrEmpty(latest)
-        }, JsonOptions), planState);
+        }, JsonOptions), planState, false);
     }
 
     /// <summary>
     /// The <c>run_id</c> of a <c>/state</c> payload, or null when it is absent or is the mod's
     /// "no run identified yet" placeholder. Never throws: attribution is worth less than the action.
     /// </summary>
-    private static string? RunIdOf(string? stateJson)
+    private static string? RunIdOf(JsonElement state)
     {
-        var runId = ReadString(DeserializeOrEmpty(stateJson), "run_id");
+        var runId = ReadString(state, "run_id");
         return string.IsNullOrWhiteSpace(runId) || runId == "run_unknown" ? null : runId;
     }
 
@@ -550,7 +611,47 @@ internal sealed partial class NativeMcpServer
             return number;
         }
 
-        if (value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), out var parsed))
+        if (value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+        {
+            return parsed;
+        }
+
+        return null;
+    }
+
+    private static uint? ReadUInt(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetUInt32(out var number))
+        {
+            return number;
+        }
+
+        if (value.ValueKind == JsonValueKind.String && uint.TryParse(value.GetString(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+        {
+            return parsed;
+        }
+
+        return null;
+    }
+
+    private static long? ReadLong(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number))
+        {
+            return number;
+        }
+
+        if (value.ValueKind == JsonValueKind.String && long.TryParse(value.GetString(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
         {
             return parsed;
         }
@@ -610,19 +711,5 @@ internal sealed partial class NativeMcpServer
         }
 
         return DeserializeOrEmpty(json);
-    }
-
-    private static bool LooksLikeError(string json)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                   document.RootElement.TryGetProperty("error", out _);
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
     }
 }

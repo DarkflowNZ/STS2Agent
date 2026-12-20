@@ -40,6 +40,8 @@ public abstract class HttpResponseData
     public abstract Encoding? ContentEncoding { set; }
     public abstract long ContentLength64 { set; }
     public abstract Stream OutputStream { get; }
+    public virtual bool HasStarted => false;
+    internal virtual void MarkStarted() { }
     public abstract void SetHeader(string name, string value);
     // The transport chooses wire framing for a response without a fixed length.
     public abstract void EnableStreaming();
@@ -68,13 +70,21 @@ internal sealed class HttpListenerRequestContext(HttpListenerContext context) : 
 
 internal sealed class HttpListenerResponseData(HttpListenerResponse response) : HttpResponseData
 {
+    private bool _hasStarted;
+
     public override int StatusCode { set => response.StatusCode = value; }
     public override string? ContentType { set => response.ContentType = value; }
     public override Encoding? ContentEncoding { set => response.ContentEncoding = value; }
     public override long ContentLength64 { set => response.ContentLength64 = value; }
     public override Stream OutputStream => response.OutputStream;
+    public override bool HasStarted => _hasStarted;
+    internal override void MarkStarted() => _hasStarted = true;
     public override void SetHeader(string name, string value) => response.Headers[name] = value;
-    public override void EnableStreaming() => response.SendChunked = true;
+    public override void EnableStreaming()
+    {
+        response.SendChunked = true;
+        _hasStarted = true;
+    }
 
     public override Task CompleteAsync()
     {

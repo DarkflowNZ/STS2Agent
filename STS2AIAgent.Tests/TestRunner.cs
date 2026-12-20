@@ -733,6 +733,7 @@ internal static class TestRunner
         yield return ("NativeMcp.OriginEvilHostPair", McpServiceTests.EvilOriginAndHost_RejectedEvenWhenTheyMatchEachOther);
         yield return ("NativeMcp.OriginMalformed", McpServiceTests.MalformedOrigin_Rejected);
         yield return ("NativeMcp.OriginHttpPolicy", McpServiceTests.HandleHttp_OriginPolicyRejectsUntrustedAndAllowsSameOrigin);
+        yield return ("NativeMcp.ProtocolAndTurnPlanHardening", McpServiceTests.ProtocolAndTurnPlanHardening);
         yield return ("McpDiet.SlimAndSessionDedup", () => Task.Run(McpStateSlimmerTests.IntraFrameAndSessionDedupSlashPayloadAndTrackMutations));
         yield return ("McpDiet.NativeServerEndToEnd", McpStateSlimmerTests.NativeServer_FullStateDecideGuidanceAndPlanSteps);
         yield return ("CrystalSettle.Progress", () => Task.Run(CrystalSphereSettlePolicyTests.RequiresObservedProgressOnSameScreen));
@@ -830,6 +831,8 @@ internal static class TestRunner
         yield return ("LocalSocket.StreamingUsesChunkedFraming", LocalSocketTransportTests.StreamingResponseUsesChunkedFraming);
         yield return ("LocalSocket.MalformedRequestRefused", LocalSocketTransportTests.MalformedRequestIsRefusedWithoutHanging);
         yield return ("LocalSocket.ChunkSizeIsCapped", () => Task.Run(LocalSocketTransportTests.ChunkSizeIsCapped));
+        yield return ("LocalSocket.StrictFraming", () => Task.Run(LocalSocketTransportTests.StrictFramingRejectsInjectionClTeDuplicateClAndMalformedUri));
+        yield return ("LocalSocket.SlowlorisAndTrailerCap", LocalSocketTransportTests.SlowlorisAndTrailerCapAreRefused);
         yield return ("ProactiveChat.DefaultsOff", () => Task.Run(ProactiveChatPolicyTests.DefaultsStayOff));
         yield return ("ProactiveChat.UnknownToneFallsBack", () => Task.Run(ProactiveChatPolicyTests.UnknownToneFallsBackToDefault));
         yield return ("ProactiveChat.ShapeRepair", () => Task.Run(ProactiveChatPolicyTests.ShapeRepairKeepsOptInOffAndFixesTone));
@@ -938,6 +941,8 @@ internal static class TestRunner
         yield return ("Events.StopCancels", EventPollingCoordinatorTests.StopCancelsAnInFlightPoll);
         yield return ("Events.RestartRefusedAfterAbandonedPoll", EventPollingCoordinatorTests.RestartIsRefusedWhileAnAbandonedPollStillRuns);
         yield return ("Events.GenerationFence", () => Task.Run(EventPollingCoordinatorTests.GenerationFenceRejectsPreStopCommits));
+        yield return ("Events.NonShutdownOceContinues", EventPollingCoordinatorTests.NonShutdownOceDoesNotKillPollingLoop);
+        yield return ("Events.WakeUpInterruptsDelay", EventPollingCoordinatorTests.WakeUpInterruptsLongDelay);
         yield return ("Events.SessionSnapshotOrdering", () => Task.Run(EventStreamSubscribersTests.SubscribeAfterSnapshotKeepsInitialFrameFirst));
         yield return ("Events.SessionDropsSnapshotWhenIdle", () => Task.Run(EventStreamSubscribersTests.SnapshotIsDroppedWhenTheLastSubscriberLeaves));
         yield return ("Events.SessionPublishesSnapshotToAll", () => Task.Run(EventStreamSubscribersTests.PublishSnapshotReachesEverySubscriber));

@@ -14,10 +14,12 @@ public sealed class HttpServer
     private static readonly Lazy<HttpServer> LazyInstance = new(() => new HttpServer());
 
     private readonly object _gate = new();
-    private HttpListener? _listener;
-    private LocalSocketHttpServer? _socketServer;
+    private volatile HttpListener? _listener;
+    private volatile LocalSocketHttpServer? _socketServer;
     private CancellationTokenSource? _cts;
     private Task? _listenLoopTask;
+    private static readonly SemaphoreSlim ListenerSlots = new(32, 32);
+    private static int _activeListenerDispatches;
 
     public static HttpServer Instance => LazyInstance.Value;
 
@@ -87,15 +89,19 @@ public sealed class HttpServer
                 Log.Warn($"{LogPrefix} HTTP.sys could not bind a loopback port ({ex.Message}); using the loopback socket transport.");
             }
 
+            TcpListener? boundSocket = null;
             try
             {
-                var socketPort = BindSocketPort(preferredPort, allowIncrement);
-                _socketServer = new LocalSocketHttpServer(socketPort, (context, token) => Router.HandleAsync(context, token));
+                var (listener, socketPort) = BindSocketPort(preferredPort, allowIncrement);
+                boundSocket = listener;
+                _socketServer = new LocalSocketHttpServer(listener, (context, token) => Router.HandleAsync(context, token));
+                boundSocket = null; // ownership transferred to LocalSocketHttpServer
+                BeginServing(socketPort, preferredPort, transport: "socket");
                 _socketServer.Start();
-                BeginServing(_socketServer.Port, preferredPort, transport: "socket");
             }
             catch (Exception ex) when (ex is SocketException or IOException or InvalidOperationException)
             {
+                try { boundSocket?.Stop(); } catch (Exception) { }
                 _socketServer?.Dispose();
                 _socketServer = null;
                 Unavailable = ex.Message;
@@ -107,21 +113,20 @@ public sealed class HttpServer
 
     private const int InvalidHandleErrorCode = 6;
 
-    private static int BindSocketPort(int preferredPort, bool allowIncrement)
+    private static (TcpListener Listener, int Port) BindSocketPort(int preferredPort, bool allowIncrement)
     {
         var nearby = allowIncrement ? Math.Min(LoopbackListener.NearbyPortCount, 65536 - preferredPort) : 1;
         for (var offset = 0; offset < nearby; offset++)
         {
+            var probe = new TcpListener(IPAddress.Loopback, preferredPort + offset);
             try
             {
-                var probe = new TcpListener(IPAddress.Loopback, preferredPort + offset);
                 probe.Start();
-                var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-                probe.Stop();
-                return port;
+                return (probe, ((IPEndPoint)probe.LocalEndpoint).Port);
             }
             catch (SocketException)
             {
+                try { probe.Stop(); } catch (Exception) { }
                 // Try the next nearby port, exactly like the HTTP.sys path.
             }
         }
@@ -134,9 +139,7 @@ public sealed class HttpServer
 
         var dynamic = new TcpListener(IPAddress.Loopback, 0);
         dynamic.Start();
-        var allocated = ((IPEndPoint)dynamic.LocalEndpoint).Port;
-        dynamic.Stop();
-        return allocated;
+        return (dynamic, ((IPEndPoint)dynamic.LocalEndpoint).Port);
     }
 
     private void BeginServing(int port, int preferredPort, string transport)
@@ -149,9 +152,9 @@ public sealed class HttpServer
         PublishCompanionPort(Port);
         CompanionStartupFile.Publish("listening", Port);
 
-        _cts = new CancellationTokenSource();
         if (_listener != null)
         {
+            _cts = new CancellationTokenSource();
             _listenLoopTask = Task.Run(() => ListenLoopAsync(_listener, _cts.Token));
         }
 
@@ -161,9 +164,18 @@ public sealed class HttpServer
     public static int FindFreePort(int startPort)
     {
         var port = startPort is > 0 and <= 65535 ? startPort : DefaultPort;
-        var selected = LoopbackListener.Start(port, allowFallback: true);
-        selected.Listener.Close();
-        return selected.Port;
+        try
+        {
+            var selected = LoopbackListener.Start(port, allowFallback: true);
+            selected.Listener.Close();
+            return selected.Port;
+        }
+        catch (Exception ex) when (ex is HttpListenerException or InvalidOperationException)
+        {
+            var (listener, fallbackPort) = BindSocketPort(port, allowIncrement: true);
+            try { listener.Stop(); } catch (Exception) { }
+            return fallbackPort;
+        }
     }
 
     public void Stop()
@@ -223,15 +235,20 @@ public sealed class HttpServer
             Log.Info($"{LogPrefix} Listener close completed with shutdown exception: {ex.Message}");
         }
 
+        var drained = true;
         try
         {
-            listenLoopTask?.Wait(TimeSpan.FromSeconds(2));
+            if (listenLoopTask != null)
+            {
+                drained = listenLoopTask.Wait(TimeSpan.FromSeconds(2));
+            }
         }
         catch (AggregateException ex) when (ex.InnerExceptions.All(inner => inner is OperationCanceledException or HttpListenerException or ObjectDisposedException))
         {
             Log.Info($"{LogPrefix} Listener loop stopped during shutdown.");
         }
-        finally
+
+        if (drained && Volatile.Read(ref _activeListenerDispatches) == 0)
         {
             cts?.Dispose();
         }
@@ -250,7 +267,27 @@ public sealed class HttpServer
             try
             {
                 context = await listener.GetContextAsync();
-                _ = Task.Run(() => Router.HandleAsync(context, cancellationToken), cancellationToken);
+                if (!ListenerSlots.Wait(0))
+                {
+                    _ = RejectOverloadedAsync(context);
+                    continue;
+                }
+
+                Interlocked.Increment(ref _activeListenerDispatches);
+                var dispatched = context;
+                context = null;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Router.HandleAsync(dispatched, cancellationToken);
+                    }
+                    finally
+                    {
+                        ListenerSlots.Release();
+                        Interlocked.Decrement(ref _activeListenerDispatches);
+                    }
+                }, CancellationToken.None);
             }
             catch (HttpListenerException) when (cancellationToken.IsCancellationRequested || !listener.IsListening)
             {
@@ -266,9 +303,34 @@ public sealed class HttpServer
 
                 if (context != null)
                 {
-                    await Router.WriteErrorAsync(new HttpListenerResponseData(context.Response), 500, "listener_error", "HTTP listener failed.");
+                    try
+                    {
+                        await Router.WriteErrorAsync(new HttpListenerResponseData(context.Response), 500, "listener_error", "HTTP listener failed.");
+                    }
+                    catch (Exception)
+                    {
+                        try { context.Response.Abort(); } catch (Exception) { }
+                    }
                 }
             }
+        }
+    }
+
+    private static async Task RejectOverloadedAsync(HttpListenerContext context)
+    {
+        try
+        {
+            await Router.WriteErrorAsync(
+                new HttpListenerResponseData(context.Response),
+                503,
+                "state_unavailable",
+                "Server busy.",
+                retryable: true);
+            context.Response.Close();
+        }
+        catch (Exception)
+        {
+            try { context.Response.Abort(); } catch (Exception) { }
         }
     }
 

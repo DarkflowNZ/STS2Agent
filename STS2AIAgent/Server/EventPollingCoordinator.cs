@@ -25,6 +25,7 @@ internal sealed class EventPollingCoordinator
     private readonly TimeSpan _pollInterval;
     private readonly Func<TimeSpan>? _nextInterval;
 
+    private readonly SemaphoreSlim _wakeSignal = new(0, 1);
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
     private TaskCompletionSource<bool> _demandSignal = NewSignal();
@@ -87,6 +88,20 @@ internal sealed class EventPollingCoordinator
             {
                 _demandSignal.TrySetResult(true);
             }
+        }
+    }
+
+    public void WakeUp()
+    {
+        try
+        {
+            if (_wakeSignal.CurrentCount == 0)
+            {
+                _wakeSignal.Release();
+            }
+        }
+        catch (SemaphoreFullException)
+        {
         }
     }
 
@@ -156,11 +171,23 @@ internal sealed class EventPollingCoordinator
     {
         while (await WaitForDemandAsync(cancellationToken))
         {
-            await _pollOnce(cancellationToken);
+            try
+            {
+                await _pollOnce(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception)
+            {
+                // Transient non-shutdown failures must not permanently kill the poll loop.
+            }
 
             try
             {
-                await Task.Delay(_nextInterval?.Invoke() ?? _pollInterval, cancellationToken);
+                var delay = _nextInterval?.Invoke() ?? _pollInterval;
+                await _wakeSignal.WaitAsync(delay, cancellationToken);
             }
             catch (OperationCanceledException)
             {

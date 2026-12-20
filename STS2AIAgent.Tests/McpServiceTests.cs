@@ -811,6 +811,82 @@ internal static class McpServiceTests
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, resp.StatusCode);
     }
 
+    public static async Task ProtocolAndTurnPlanHardening()
+    {
+        var server = CreateServer();
+
+        // 1. JSON-RPC parse error keeps explicit "id": null.
+        var parseErr = await server.ProcessAsync("POST", "application/json", null, "{bad", CancellationToken.None);
+        Assert.Equal(400, parseErr.StatusCode);
+        using (var doc = JsonDocument.Parse(parseErr.Body!))
+        {
+            Assert.True(doc.RootElement.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.Null,
+                "JSON-RPC error must preserve explicit \"id\": null.");
+        }
+
+        // 2. Notifications (no id) return 202 with no body even for ping/tools/list.
+        foreach (var notif in new[]
+        {
+            """{"jsonrpc":"2.0","method":"ping"}""",
+            """{"jsonrpc":"2.0","method":"tools/list"}"""
+        })
+        {
+            var resp = await server.ProcessAsync("POST", "application/json", null, notif, CancellationToken.None);
+            Assert.Equal(202, resp.StatusCode);
+            Assert.Null(resp.Body);
+        }
+
+        // 3. Empty batch returns -32600 Invalid Request.
+        var emptyBatch = await server.ProcessAsync("POST", "application/json", null, "[]", CancellationToken.None);
+        Assert.Equal(400, emptyBatch.StatusCode);
+        Assert.Contains("-32600", emptyBatch.Body);
+
+        // 4. Negotiated protocol version propagates to McpHttpResult.ProtocolVersion.
+        var init = await server.ProcessAsync("POST", "application/json", null,
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}""", CancellationToken.None);
+        Assert.Equal(200, init.StatusCode);
+        Assert.Equal("2024-11-05", init.ProtocolVersion);
+
+        // 5. Invalid Mcp-Session-Id header rejected with 400.
+        var badSession = await server.ProcessAsync("POST", "application/json", "bad\r\nsession",
+            """{"jsonrpc":"2.0","id":1,"method":"ping"}""", CancellationToken.None);
+        Assert.Equal(400, badSession.StatusCode);
+
+        // 6. Malformed stringified arguments returns structured tool error (not JSON-RPC -32603).
+        var badArgs = await Rpc(server, """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"act","arguments":"{not json"}}""");
+        Assert.True(badArgs.TryGetProperty("result", out var badArgsRes));
+        Assert.True(badArgsRes.GetProperty("isError").GetBoolean());
+        Assert.Contains("invalid_request", badArgsRes.GetProperty("content")[0].GetProperty("text").GetString());
+
+        // 7. TryAuthorizeOrigin rejects Host with userinfo or path.
+        Assert.False(NativeMcpServer.TryAuthorizeOrigin("http://127.0.0.1:8080", "user@127.0.0.1:8080", "http://127.0.0.1:8080/mcp", out _));
+        Assert.False(NativeMcpServer.TryAuthorizeOrigin("http://127.0.0.1:8080", "127.0.0.1:8080/extra", "http://127.0.0.1:8080/mcp", out _));
+
+        // 8. TurnPlan uint card_cid > int.MaxValue is preserved and dispatched cleanly.
+        const uint bigCid = (uint)int.MaxValue + 42u;
+        var uintBridge = new FakeMcpBridge
+        {
+            CompactStateJson = "{\"screen\":\"COMBAT\",\"turn\":1,\"available_actions\":[\"play_card\",\"end_turn\"],\"combat\":{\"player\":{\"hp\":\"40/80\"},\"hand\":[{\"i\":0,\"cid\":" + bigCid + ",\"playable\":true,\"targets\":[]}],\"enemies\":[]}}"
+        };
+        var uintRpc = await Rpc(CreateServer(bridge: uintBridge),
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"act\",\"arguments\":{\"action\":\"play_card\",\"card_cid\":" + bigCid + "}}}");
+        Assert.False(uintRpc.GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.Equal(1, uintBridge.ActCalls);
+        Assert.Equal(0, uintBridge.LastCardIndex);
+
+        // 9. TurnPlan pre-dispatch snapshot failure reports unsettled (not outcome_unknown).
+        var preDispatchBridge = new FakeMcpBridge
+        {
+            CompactStateJson = """{"screen":"COMBAT","turn":1,"available_actions":["play_card","end_turn"],"combat":{"player":{"hp":"40/80"},"hand":[{"i":0,"cid":17,"playable":true,"targets":[]}],"enemies":[]}}""",
+            SnapshotFailureOnCall = 2,
+        };
+        var preDispatchRpc = await Rpc(CreateServer(bridge: preDispatchBridge),
+            """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"act","arguments":{"action":"play_card","card_cid":17,"then":[{"action":"end_turn"}]}}}""");
+        using var preDispatchDoc = JsonDocument.Parse(preDispatchRpc.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!);
+        Assert.Equal("unsettled", preDispatchDoc.RootElement.GetProperty("plan").GetProperty("stop_reason").GetString());
+        Assert.Equal(1, preDispatchBridge.ActCalls);
+    }
+
     private sealed class FakeMcpBridge : IGameBridge
     {
         public int ActCalls { get; private set; }
@@ -819,6 +895,7 @@ internal static class McpServiceTests
         public int RawStateCalls { get; private set; }
 
         public int SnapshotCalls { get; private set; }
+        public int? SnapshotFailureOnCall { get; init; }
 
         public string RawStateJson { get; set; } = """{"screen":"COMBAT","raw":true}""";
 
@@ -850,6 +927,10 @@ internal static class McpServiceTests
         public Task<string> GetActionSnapshotJsonAsync(CancellationToken cancellationToken)
         {
             SnapshotCalls++;
+            if (SnapshotFailureOnCall == SnapshotCalls)
+            {
+                throw new TimeoutException("Pre-dispatch snapshot timed out.");
+            }
             // The same two halves the real bridge builds from one state read.
             using var state = JsonDocument.Parse(CompactStateJson);
             using var actions = JsonDocument.Parse(AvailableActionsJson);

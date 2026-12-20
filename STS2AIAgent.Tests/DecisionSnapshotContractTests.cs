@@ -116,7 +116,7 @@ internal static class DecisionSnapshotContractTests
         var handler = Flat(tail[..end]);
 
         Assert.Equal(1, Occurrences(handler, "GameThread.InvokeAsync("));
-        Assert.Contains("GameThread.InvokeAsync(GameStateService.BuildDecisionSnapshotPayload)", handler, StringComparison.Ordinal);
+        Assert.Contains("GameThread.InvokeAsync(GameStateService.BuildDecisionSnapshotPayload,GameThreadTimeout,cancellationToken)", handler, StringComparison.Ordinal);
         Assert.False(
             handler.Contains("BuildStatePayload", StringComparison.Ordinal)
             || handler.Contains("BuildAvailableActionsPayload", StringComparison.Ordinal),

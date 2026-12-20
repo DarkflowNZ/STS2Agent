@@ -11,6 +11,7 @@ internal sealed class GameEventService
     private const string LogPrefix = "[STS2AIAgent.GameEventService]";
     private const int DefaultPollIntervalMs = 120;
     private const int SubscriberQueueCapacity = 256;
+    private const int MaxSubscribers = 16;
 
     private static readonly Lazy<GameEventService> LazyInstance = new(() => new GameEventService());
 
@@ -20,7 +21,7 @@ internal sealed class GameEventService
 
     private readonly EventPollingCoordinator _polling;
     private readonly EventPollingCadence _cadence;
-    private string? _lastDigestSignature;
+    private StateDigest? _lastDigest;
     private long _nextEventId;
     private readonly TimeSpan _pollInterval;
 
@@ -64,6 +65,7 @@ internal sealed class GameEventService
 
         lock (_gate)
         {
+            _lastDigest = null;
             _subscribers.CompleteAll();
         }
 
@@ -74,7 +76,13 @@ internal sealed class GameEventService
     {
         lock (_gate)
         {
+            if (_subscribers.Count >= MaxSubscribers)
+            {
+                throw new InvalidOperationException("Too many concurrent event stream subscribers.");
+            }
+
             _cadence.Reset();
+            _polling.WakeUp();
             var lease = _subscribers.Subscribe(
                 _subscribers.Snapshot,
                 digest => BuildSnapshotEnvelope(digest, "stream_ready"));
@@ -91,8 +99,14 @@ internal sealed class GameEventService
     public void PublishDecision(DecisionLogEntry entry)
     {
         _cadence.Reset();
+        _polling.WakeUp();
         lock (_gate)
         {
+            if (_subscribers.Count == 0 || _subscribers.Snapshot == null)
+            {
+                return;
+            }
+
             Publish("decision_made", new
             {
                 id = entry.id,
@@ -134,6 +148,11 @@ internal sealed class GameEventService
         {
             if (_subscribers.Unsubscribe(subscriberId))
             {
+                if (_subscribers.Count == 0)
+                {
+                    _lastDigest = null;
+                }
+
                 // The session drops the snapshot when the last subscriber leaves, so the next
                 // connection starts a fresh lifecycle instead of being handed an idle-period
                 // snapshot as its first frame.
@@ -162,7 +181,7 @@ internal sealed class GameEventService
 
             ProcessState(state);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not TaskCanceledException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Log.Warn($"{LogPrefix} Poll failed: {ex.Message}");
         }
@@ -181,9 +200,8 @@ internal sealed class GameEventService
         // The last subscriber can leave while the game-thread sample is in flight.
         if (_subscribers.Count == 0) return;
         var current = StateDigest.FromState(state);
-        var signature = JsonSerializer.Serialize(current, JsonOptions);
-        _cadence.Observe(!string.Equals(signature, _lastDigestSignature, StringComparison.Ordinal));
-        _lastDigestSignature = signature;
+        _cadence.Observe(_lastDigest == null || !_lastDigest.Equals(current));
+        _lastDigest = current;
         var previous = _subscribers.Snapshot;
 
         if (previous == null)
@@ -318,6 +336,11 @@ internal sealed class GameEventService
     {
         if (staleCount > 0)
         {
+            if (_subscribers.Count == 0)
+            {
+                _lastDigest = null;
+            }
+
             _polling.SetSubscriberCount(_subscribers.Count);
             Log.Warn($"{LogPrefix} Disconnected {staleCount} slow event subscriber(s); reconnect to resynchronize state.");
         }
@@ -375,6 +398,27 @@ internal sealed class GameEventService
         public string EventId { get; init; } = string.Empty;
         public int EventOptionCount { get; init; }
         public bool EventFinished { get; init; }
+
+        public bool Equals(StateDigest? other)
+        {
+            if (other is null) return false;
+            if (ReferenceEquals(this, other)) return true;
+            return InCombat == other.InCombat
+                && Turn == other.Turn
+                && PlayerActionWindowOpen == other.PlayerActionWindowOpen
+                && RouteDecisionRequired == other.RouteDecisionRequired
+                && AvailableMapNodes == other.AvailableMapNodes
+                && RewardDecisionRequired == other.RewardDecisionRequired
+                && RewardCount == other.RewardCount
+                && RewardCardOptionCount == other.RewardCardOptionCount
+                && EventOptionCount == other.EventOptionCount
+                && EventFinished == other.EventFinished
+                && string.Equals(RunId, other.RunId, StringComparison.Ordinal)
+                && string.Equals(Screen, other.Screen, StringComparison.Ordinal)
+                && string.Equals(SessionPhase, other.SessionPhase, StringComparison.Ordinal)
+                && string.Equals(ActionSignature, other.ActionSignature, StringComparison.Ordinal)
+                && string.Equals(EventId, other.EventId, StringComparison.Ordinal);
+        }
 
         public static StateDigest FromState(GameStatePayload state)
         {

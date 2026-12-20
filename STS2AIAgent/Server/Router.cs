@@ -19,6 +19,7 @@ internal static class Router
     private const string ProtocolVersion = "2026-03-11-v1";
     internal const string ModVersion = "0.20.1";
     private const string LogPrefix = "[STS2AIAgent.Router]";
+    private static readonly TimeSpan GameThreadTimeout = TimeSpan.FromSeconds(10);
 
     private static long _requestCounter;
     private static readonly System.Collections.Concurrent.ConcurrentQueue<string> RecentIds = new();
@@ -57,6 +58,14 @@ internal static class Router
                     request.GetHeader("Host"), request.GetHeader("Origin"), HttpServer.Instance.Port,
                     allowOrigin: IsMcpPath(request.Url?.AbsolutePath),
                     fetchSite: request.GetHeader("Sec-Fetch-Site")))
+            {
+                throw new ApiException(403, "untrusted_origin",
+                    "Requests from web pages or non-loopback hosts are refused.");
+            }
+
+            if (IsMcpPath(request.Url?.AbsolutePath) &&
+                string.IsNullOrWhiteSpace(request.GetHeader("Origin")) &&
+                !LocalRequestGuard.IsAllowedFetchSite(request.GetHeader("Sec-Fetch-Site")))
             {
                 throw new ApiException(403, "untrusted_origin",
                     "Requests from web pages or non-loopback hosts are refused.");
@@ -304,6 +313,7 @@ internal static class Router
                 response.ContentType = "text/plain; charset=utf-8";
                 response.ContentEncoding = Encoding.UTF8;
                 response.ContentLength64 = bytes.LongLength;
+                response.MarkStarted();
                 await response.OutputStream.WriteAsync(bytes, cancellationToken);
                 statusCode = 200;
                 return;
@@ -325,7 +335,7 @@ internal static class Router
                     var state = GameStateService.BuildStatePayload();
                     runtime.ObserveSessionStateSnapshot(state.run_id, state.screen, state.session.phase, state.in_combat);
                     return JsonSerializer.Serialize(state);
-                }, cancellationToken);
+                }, GameThreadTimeout, cancellationToken);
                 var current = runtime.CurrentStrategy;
                 var status = runtime.DualLayerStatus();
                 var briefing = PlannerBriefingProjection.Build(rawState, current, status.DualLayer,
@@ -426,6 +436,7 @@ internal static class Router
                 response.StatusCode = 200;
                 response.ContentType = "image/jpeg";
                 response.ContentLength64 = jpeg.Length;
+                response.MarkStarted();
                 await response.OutputStream.WriteAsync(jpeg, cancellationToken);
                 statusCode = 200;
                 return;
@@ -440,7 +451,7 @@ internal static class Router
                     // Confirm on the game thread, before another request can observe a newer run.
                     AgentRuntime.Instance.ObserveSessionStateSnapshot(current.run_id, current.screen, current.session.phase, current.in_combat);
                     return current;
-                });
+                }, GameThreadTimeout, cancellationToken);
                 await WriteJsonAsync(response, 200, new
                 {
                     ok = true,
@@ -458,7 +469,7 @@ internal static class Router
                 // descriptors come from the same action-surface enumeration, so a caller that would
                 // otherwise read /state and then /actions/available cannot be handed two frames.
                 // Both endpoints stay; this is the one to read when both halves are needed.
-                var snapshot = await GameThread.InvokeAsync(GameStateService.BuildDecisionSnapshotPayload);
+                var snapshot = await GameThread.InvokeAsync(GameStateService.BuildDecisionSnapshotPayload, GameThreadTimeout, cancellationToken);
                 await WriteJsonAsync(response, 200, new
                 {
                     ok = true,
@@ -485,7 +496,7 @@ internal static class Router
             if (request.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase) &&
                 request.Url?.AbsolutePath == "/actions/available")
             {
-                var payload = await GameThread.InvokeAsync(GameStateService.BuildAvailableActionsPayload);
+                var payload = await GameThread.InvokeAsync(GameStateService.BuildAvailableActionsPayload, GameThreadTimeout, cancellationToken);
                 await WriteJsonAsync(response, 200, new
                 {
                     ok = true,
@@ -504,7 +515,7 @@ internal static class Router
 
                 try
                 {
-                    var data = await GameThread.InvokeAsync(() => GameDataExportService.ExportCollection(collectionPath));
+                    var data = await GameThread.InvokeAsync(() => GameDataExportService.ExportCollection(collectionPath), GameThreadTimeout, cancellationToken);
                     await WriteJsonAsync(response, 200, new
                     {
                         ok = true,
@@ -513,6 +524,14 @@ internal static class Router
                     });
                     statusCode = 200;
                     return;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (TimeoutException)
+                {
+                    throw;
                 }
                 catch (KeyNotFoundException)
                 {
@@ -554,7 +573,7 @@ internal static class Router
                     AgentRuntime.Instance.ObserveSessionStateSnapshot(before.run_id, before.screen, before.session.phase, before.in_combat);
                     var result = await GameActionService.ExecuteAsync(actionRequest);
                     return (before.run_id, result);
-                });
+                }, GameThreadTimeout, cancellationToken);
                 var decisionReason = DecisionContext.ReadReason(actionRequest.client_context);
                 AgentRuntime.Instance.RecordDecision(
                     "http_api",
@@ -577,6 +596,7 @@ internal static class Router
         catch (ApiException ex)
         {
             statusCode = ex.StatusCode;
+            if (response.HasStarted) { response.Abort(); return; }
             try
             {
                 await WriteErrorAsync(response, ex.StatusCode, ex.Code, ex.Message, requestId, ex.Details, ex.Retryable);
@@ -586,6 +606,23 @@ internal static class Router
                 response.Abort();
             }
         }
+        catch (TimeoutException)
+        {
+            statusCode = 503;
+            if (response.HasStarted) { response.Abort(); return; }
+            try
+            {
+                await WriteErrorAsync(response, statusCode, "state_unavailable", "Timed out waiting for the game thread.", requestId, retryable: true);
+            }
+            catch (Exception writeEx) when (writeEx is HttpListenerException or IOException or SocketException or ObjectDisposedException)
+            {
+                response.Abort();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            response.Abort();
+        }
         catch (Exception ex) when (ex is HttpListenerException or IOException or SocketException or ObjectDisposedException)
         {
             response.Abort();
@@ -594,6 +631,7 @@ internal static class Router
         {
             Log.Error($"{LogPrefix} {requestId} Failed: {ex}");
             statusCode = 500;
+            if (response.HasStarted) { response.Abort(); return; }
             try
             {
                 await WriteErrorAsync(response, statusCode, "internal_error", "Unhandled server error.", requestId);
@@ -759,19 +797,30 @@ internal static class Router
 
     private static async Task WriteJsonAsync(HttpResponseData response, int statusCode, object payload)
     {
-        var json = JsonHelper.Serialize(payload);
-        var bytes = Encoding.UTF8.GetBytes(json);
+        var bytes = JsonHelper.SerializeToUtf8Bytes(payload);
 
         response.StatusCode = statusCode;
         response.ContentType = "application/json; charset=utf-8";
         response.ContentEncoding = Encoding.UTF8;
         response.ContentLength64 = bytes.LongLength;
+        response.MarkStarted();
 
         await response.OutputStream.WriteAsync(bytes);
     }
 
     private static async Task<int> HandleEventStreamAsync(HttpResponseData response, CancellationToken cancellationToken)
     {
+        GameEventSubscription subscription;
+        try
+        {
+            subscription = GameEventService.Instance.Subscribe();
+        }
+        catch (InvalidOperationException ex)
+        {
+            await WriteErrorAsync(response, 503, "state_unavailable", ex.Message, retryable: true);
+            return 503;
+        }
+
         response.StatusCode = 200;
         response.ContentType = "text/event-stream";
         response.ContentEncoding = Encoding.UTF8;
@@ -780,10 +829,10 @@ internal static class Router
         response.SetHeader("Connection", "keep-alive");
         response.SetHeader("X-Accel-Buffering", "no");
 
-        using var subscription = GameEventService.Instance.Subscribe();
+        using var _ = subscription;
         try
         {
-            await WriteSseCommentAsync(response, "stream opened");
+            await WriteSseCommentAsync(response, "stream opened", cancellationToken);
 
             while (!cancellationToken.IsCancellationRequested)
             {
@@ -798,12 +847,12 @@ internal static class Router
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
-                    await WriteSseCommentAsync(response, "heartbeat");
+                    await WriteSseCommentAsync(response, "heartbeat", cancellationToken);
                 }
 
                 while (subscription.Reader.TryRead(out var envelope))
                 {
-                    await WriteSseEventAsync(response, envelope);
+                    await WriteSseEventAsync(response, envelope, cancellationToken);
                 }
             }
 
@@ -830,31 +879,30 @@ internal static class Router
         }
     }
 
-    private static async Task WriteSseEventAsync(HttpResponseData response, GameEventEnvelope envelope)
+    private static async Task WriteSseEventAsync(HttpResponseData response, GameEventEnvelope envelope, CancellationToken cancellationToken)
     {
-        await WriteSseRawAsync(response, $"id: {envelope.event_id}\n");
-        await WriteSseRawAsync(response, $"event: {envelope.type}\n");
-
         var json = JsonHelper.Serialize(envelope);
+        var builder = new StringBuilder(json.Length + 64);
+        builder.Append("id: ").Append(envelope.event_id).Append('\n');
+        builder.Append("event: ").Append(envelope.type).Append('\n');
         foreach (var line in json.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
-            await WriteSseRawAsync(response, $"data: {line}\n");
+            builder.Append("data: ").Append(line).Append('\n');
         }
 
-        await WriteSseRawAsync(response, "\n");
-        await response.OutputStream.FlushAsync();
+        builder.Append('\n');
+        var bytes = Encoding.UTF8.GetBytes(builder.ToString());
+        response.MarkStarted();
+        await response.OutputStream.WriteAsync(bytes, cancellationToken);
+        await response.OutputStream.FlushAsync(cancellationToken);
     }
 
-    private static async Task WriteSseCommentAsync(HttpResponseData response, string comment)
+    private static async Task WriteSseCommentAsync(HttpResponseData response, string comment, CancellationToken cancellationToken)
     {
-        await WriteSseRawAsync(response, $": {comment}\n\n");
-        await response.OutputStream.FlushAsync();
-    }
-
-    private static ValueTask WriteSseRawAsync(HttpResponseData response, string text)
-    {
-        var bytes = Encoding.UTF8.GetBytes(text);
-        return response.OutputStream.WriteAsync(bytes);
+        var bytes = Encoding.UTF8.GetBytes($": {comment}\n\n");
+        response.MarkStarted();
+        await response.OutputStream.WriteAsync(bytes, cancellationToken);
+        await response.OutputStream.FlushAsync(cancellationToken);
     }
 
     private sealed class SessionControlRequest

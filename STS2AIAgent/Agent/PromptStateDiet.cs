@@ -178,6 +178,12 @@ internal static class PromptStateDiet
         // an empty object the caller might mistake for a real frame.
         if (root is not JsonObject state) return compactStateJson;
 
+        ApplyInPlace(state, rules);
+        return state.ToJsonString(Compact);
+    }
+
+    internal static void ApplyInPlace(JsonObject state, DietRules rules = DietRules.All)
+    {
         if (Has(rules, DietRules.MapGraphOnlyOnMap)) ApplyMapGraphOnlyOnMap(state);
         if (Has(rules, DietRules.SoloPlayersSlim)) ApplySoloPlayersSlim(state);
         if (Has(rules, DietRules.CombatDropsRunPiles)) ApplyCombatDropsRunPiles(state);
@@ -189,8 +195,6 @@ internal static class PromptStateDiet
         if (Has(rules, DietRules.SoloDropsRedundantParty)) ApplySoloDropsRedundantParty(state);
         if (Has(rules, DietRules.CombatDynamicNoise)) ApplyCombatDynamicNoise(state);
         if (Has(rules, DietRules.RunDynamicNoise)) ApplyRunDynamicNoise(state);
-
-        return state.ToJsonString(Compact);
     }
 
     private static bool Has(DietRules rules, DietRules rule) => (rules & rule) != 0;
