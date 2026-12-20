@@ -1227,5 +1227,8 @@ internal static class TestRunner
         {
             yield return test;
         }
+        yield return ("ExchangeLog.SettingsOptInAndClone", ExchangeLogTests.Settings_RecordExchanges_DefaultsOffAndClones);
+        yield return ("ExchangeLog.RedactsPreservesNewlinesAndRotates", ExchangeLogTests.ExchangeLog_RedactsPreservesNewlinesAndRotates);
+        yield return ("ExchangeLog.FormatToolSummary", ExchangeLogTests.FormatToolSummary_FormatsOkAndRedactedError);
     }
 }

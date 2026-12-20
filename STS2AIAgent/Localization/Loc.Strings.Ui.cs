@@ -141,6 +141,9 @@ internal static partial class Loc
         map["单人"] = "Solo";
         map["多人"] = "Multiplayer";
         map["显示思考"] = "Show reasoning";
+        map["展开完整思考"] = "Full reasoning";
+        map["工具"] = "Tools";
+        map["错误"] = "Error";
         map["回复语言"] = "Reply language";
         map["自动"] = "Auto";
         map["输入消息…"] =

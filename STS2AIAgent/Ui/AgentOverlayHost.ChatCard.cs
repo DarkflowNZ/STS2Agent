@@ -35,6 +35,11 @@ internal sealed partial class AgentOverlayHost
     /// <summary>The reasoning switch: whether "thought" turns are shown and recorded at all.</summary>
     private CheckBox? _showThinking;
 
+    /// <summary>Whether recorded "thought" turns show full formatted text or a compact preview.</summary>
+    private CheckBox? _expandThinking;
+    private static bool _expandThinkingOn;
+    private const int CompactThoughtPreviewChars = 280;
+
     /// <summary>Live option combos beside the chat box, resynced on refresh so Settings edits never drift.</summary>
     private OptionButton? _chatReplyLanguageCombo;
     private OptionButton? _chatThinkingIntensityCombo;
@@ -74,6 +79,7 @@ internal sealed partial class AgentOverlayHost
         _attachState = UiFactory.Check(Loc.T("附带局面"), settings.AttachStateInChat);
         _attachShot = UiFactory.Check(Loc.T("附带截图"), settings.AttachScreenshotInChat);
         _showThinking = UiFactory.Check(Loc.T("显示思考"), settings.ShowThinkingInChat);
+        _expandThinking = UiFactory.Check(Loc.T("展开完整思考"), _expandThinkingOn);
         _attachState.Toggled += _ => PersistChatFlags();
         _attachShot.Toggled += _ => PersistChatFlags();
         _showThinking.Toggled += on =>
@@ -83,9 +89,15 @@ internal sealed partial class AgentOverlayHost
             // next turn: a player who turns reasoning on and sees nothing happen reads it as broken.
             RefreshChatLog();
         };
+        _expandThinking.Toggled += on =>
+        {
+            _expandThinkingOn = on;
+            RefreshChatLog();
+        };
 
         column.AddChild(UiFactory.Row(_attachState, _attachShot));
         column.AddChild(_showThinking);
+        column.AddChild(_expandThinking);
 
         // The two dials a player reaches for mid-run live with the conversation, not in the settings
         // form: how hard the model thinks, and which language it answers in. Both write through to
@@ -214,6 +226,11 @@ internal sealed partial class AgentOverlayHost
         {
             _showThinking.SetPressedNoSignal(settings.ShowThinkingInChat);
         }
+
+        if (_expandThinking != null && GodotObject.IsInstanceValid(_expandThinking))
+        {
+            _expandThinking.SetPressedNoSignal(_expandThinkingOn);
+        }
     }
 
     /// <summary>
@@ -246,7 +263,7 @@ internal sealed partial class AgentOverlayHost
         var liveThought = AgentRuntime.Instance.LiveThought;
         var head = history.Count > start ? history[start].Text : "";
         var tail = history.Count > 0 ? history[^1].Text : "";
-        var cacheKey = $"{trimmed}|{history.Count}|{showThinking}|{liveThought.Length}|{UiFactory.Palette.Id}|{Loc.Current}";
+        var cacheKey = $"{trimmed}|{history.Count}|{showThinking}|{_expandThinkingOn}|{liveThought.Length}|{UiFactory.Palette.Id}|{Loc.Current}";
         if (string.Equals(cacheKey, _lastChatCacheKey, StringComparison.Ordinal)
             && string.Equals(head, _lastChatHistoryHead, StringComparison.Ordinal)
             && string.Equals(tail, _lastChatHistoryTail, StringComparison.Ordinal)
@@ -278,9 +295,24 @@ internal sealed partial class AgentOverlayHost
             {
                 if (showThinking)
                 {
-                    entries.Add(FormatChatBubble(Loc.T("思考"), UiFactory.Muted, turn.Text, mutedBody: true));
+                    var text = _expandThinkingOn || turn.Text.Length <= CompactThoughtPreviewChars
+                        ? turn.Text
+                        : turn.Text[..CompactThoughtPreviewChars].TrimEnd() + "…";
+                    entries.Add(FormatChatBubble(Loc.T("思考"), UiFactory.Muted, text, mutedBody: true));
                 }
 
+                continue;
+            }
+
+            if (turn.Role == "tool")
+            {
+                entries.Add(FormatChatBubble(Loc.T("工具"), UiFactory.Muted, turn.Text, mutedBody: true));
+                continue;
+            }
+
+            if (turn.Role == "error")
+            {
+                entries.Add(FormatChatBubble(Loc.T("错误"), UiFactory.ToGodot(UiFactory.Palette.Danger), turn.Text, mutedBody: false));
                 continue;
             }
 

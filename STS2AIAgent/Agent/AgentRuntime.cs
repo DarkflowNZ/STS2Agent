@@ -76,6 +76,7 @@ internal sealed partial class AgentRuntime
         System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(SettingsStore.DefaultPath()) ?? ".",
             "decisions.jsonl"));
+    private readonly ExchangeLog _exchanges = new();
     private SessionBudgetGuard _budgetGuard;
     private string? _proactiveSituationKey;
     private readonly ProactiveChatSession _proactiveChat = new();
@@ -132,7 +133,8 @@ internal sealed partial class AgentRuntime
             onActChannelUnreliable: RecordActChannelUnreliable,
             runJournalDigest: stateJson => RunJournalDigestForState(stateJson),
             reportContext: RecordContextRequest,
-            reportSpectatorDwell: ReportSpectatorDwell);
+            reportSpectatorDwell: ReportSpectatorDwell,
+            recordExchange: RecordExchange);
     }
 
     public AgentSettings Settings
@@ -232,6 +234,13 @@ internal sealed partial class AgentRuntime
     public string LastThought => _lastThought;
 
     public IReadOnlyList<DecisionLogEntry> RecentDecisions(int limit = 50) => _decisions.Snapshot(limit);
+
+    public IReadOnlyList<ExchangeRecord> RecentExchanges(int limit = 20) => _exchanges.Snapshot(limit);
+
+    public string ExchangeLogDirectory => _exchanges.Directory;
+
+    private void RecordExchange(ExchangeRecord entry) =>
+        _exchanges.Record(entry.run_id != null ? entry : entry with { run_id = CurrentRunId });
 
     internal DecisionLog DecisionLogForBriefing => _decisions;
 

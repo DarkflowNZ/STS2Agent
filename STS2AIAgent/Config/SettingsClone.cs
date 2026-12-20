@@ -80,6 +80,7 @@ internal static class SettingsClone
             HudMode = source.HudMode,
             PauseHotkey = source.PauseHotkey,
             RunJournalEnabled = source.RunJournalEnabled,
+            RecordExchanges = source.RecordExchanges,
             MaxOutputTokens = source.MaxOutputTokens,
             MinDecisionIntervalSeconds = source.MinDecisionIntervalSeconds,
             SpectatorHighlightMs = source.SpectatorHighlightMs,

@@ -64,6 +64,12 @@ internal sealed partial class AgentSettings
     public bool RunJournalEnabled { get; set; } = true;
 
     /// <summary>
+    /// Opt-in recording of full redacted mod-to-model exchanges (messages, unclipped reasoning, tool
+    /// calls/results, usage, and errors) to per-run JSONL files under <c>exchanges/</c>. Off by default.
+    /// </summary>
+    public bool RecordExchanges { get; set; } = false;
+
+    /// <summary>
     /// Output-token cap sent with every play request (W7). Null or 0 sends no cap and leaves the
     /// provider's own default. It is a per-response limit, not the session spend cap
     /// (<see cref="MaxSessionTokens"/>).

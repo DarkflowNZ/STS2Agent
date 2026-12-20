@@ -21,13 +21,8 @@ internal sealed partial class AgentRuntime
     /// </summary>
     internal const int ChatHistoryLimit = PlaySessionStore.MaxChatTurns;
 
-    /// <summary>How much of a turn's reasoning a single "thought" bubble carries.</summary>
-    /// <remarks>
-    /// The live stream bubble uses the same budget, deliberately: the bubble a player is watching grow
-    /// becomes the recorded bubble, character for character, rather than a different clip appearing
-    /// when the turn lands.
-    /// </remarks>
-    private const int ThoughtBubbleChars = LiveThoughtBuffer.MaxChars;
+    /// <summary>How much of a turn's reasoning a single recorded "thought" bubble retains.</summary>
+    private const int ThoughtBubbleChars = 4000;
 
     /// <summary>How much of it the "action" bubble repeats beside the action name.</summary>
     private const int ActionBubbleReasonChars = 140;
@@ -151,19 +146,39 @@ internal sealed partial class AgentRuntime
 
         if (ShowsThinkingInChat() && !string.IsNullOrWhiteSpace(result.Reasoning))
         {
-            AddHistoryCore("thought", Clip(result.Reasoning, ThoughtBubbleChars), notify: false);
+            AddHistoryCore("thought", ClipMultiline(result.Reasoning, ThoughtBubbleChars), notify: false);
         }
 
-        if (string.IsNullOrWhiteSpace(result.Acted))
+        if (result.ToolSummaries is { Count: > 0 })
         {
+            AddHistoryCore("tool", string.Join("\n", result.ToolSummaries), notify: false);
+        }
+
+        if (!string.IsNullOrWhiteSpace(result.Acted))
+        {
+            var reason = Clip(result.Reasoning, ActionBubbleReasonChars);
+            var action = reason.Length == 0 ? result.Acted : result.Acted + " — " + reason;
+            var outcome = DescribeActResult(result.ActResultJson);
+            if (outcome.Length > 0) action += " · " + outcome;
+            AddHistoryCore("action", action, notify: false);
             return;
         }
 
-        var reason = Clip(result.Reasoning, ActionBubbleReasonChars);
-        var action = reason.Length == 0 ? result.Acted : result.Acted + " — " + reason;
-        var outcome = DescribeActResult(result.ActResultJson);
-        if (outcome.Length > 0) action += " · " + outcome;
-        AddHistoryCore("action", action, notify: false);
+        if (!string.IsNullOrWhiteSpace(result.Error))
+        {
+            AddHistoryCore("error", ClipMultiline(DiagnosticExport.Redact(result.Error), ThoughtBubbleChars), notify: false);
+        }
+    }
+
+    private static string ClipMultiline(string? text, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Trim();
+        return normalized.Length <= maxChars ? normalized : normalized[..maxChars].TrimEnd() + "…";
     }
 
     /// <summary>

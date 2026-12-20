@@ -36,6 +36,7 @@ internal sealed partial class AgentLoop
     private readonly Action<bool>? _reportSpectatorDwell;
     private readonly Func<string, string?>? _runJournalDigest;
     private readonly Action<ContextRequestStats>? _reportContext;
+    private readonly Action<ExchangeRecord>? _recordExchange;
 
     public AgentLoop(
         IGameBridge bridge,
@@ -55,7 +56,8 @@ internal sealed partial class AgentLoop
         Action<ResolvedModel, ActChannel>? onActChannelUnreliable = null,
         Func<string, string?>? runJournalDigest = null,
         Action<ContextRequestStats>? reportContext = null,
-        Action<bool>? reportSpectatorDwell = null)
+        Action<bool>? reportSpectatorDwell = null,
+        Action<ExchangeRecord>? recordExchange = null)
     {
         _bridge = bridge;
         _factory = factory;
@@ -75,6 +77,7 @@ internal sealed partial class AgentLoop
         _reportSpectatorDwell = reportSpectatorDwell;
         _runJournalDigest = runJournalDigest;
         _reportContext = reportContext;
+        _recordExchange = recordExchange;
         _onActChannelUnreliable = onActChannelUnreliable;
         // A live provider wins over the captured instance: the runtime constructs once, but the
         // Jev configuration can appear after that, and a decider frozen at construction is the
@@ -289,6 +292,7 @@ internal sealed partial class AgentLoop
         var requestsSpent = initialRequests;
         // Where this turn's act goes; it only ever moves down the ladder (see AgentLoop.Capabilities).
         var channel = ActChannelFor(resolved, allowAct);
+        var exchange = CreateExchangeCapture(allowAct ? "agent_loop" : "chat", resolved.Model.Model);
 
         void RememberAccepted(string action, string response, string? reason)
         {
@@ -301,17 +305,17 @@ internal sealed partial class AgentLoop
             lastReasoning ??= reason;
         }
 
-        // One receipt shape for every exit, so a new field cannot be forgotten on one of them.
-        AgentTurnResult Receipt(string? error = null, bool reasoningExhausted = false, bool requiresConfiguration = false, string? failureKind = null) => new()
+        AgentTurnResult Receipt(string? error = null, bool reasoningExhausted = false, bool requiresConfiguration = false, string? failureKind = null)
         {
-            AssistantText = lastText, Reasoning = lastReasoning,
-            Acted = acted, ActResultJson = actResult, Error = error, StateFingerprint = actFingerprint,
-            FailureKind = error == null ? null : failureKind ?? (lastActError == null ? FailureKinds.Empty
-                : IsMissingIndexError(lastActError) ? FailureKinds.Arguments : FailureKinds.Illegal),
-            ExecutedUnsettled = actUnsettled, ReasoningBudgetExhausted = reasoningExhausted,
-            RequiresConfiguration = requiresConfiguration, ToolRounds = rounds, ReadToolRounds = readToolRounds,
-            StreamDemoted = streamDemoted, Usage = accumulatedUsage, RequestsSpent = requestsSpent
-        };
+            var r = new AgentTurnResult {
+                AssistantText = lastText, Reasoning = lastReasoning, Acted = acted, ActResultJson = actResult, Error = error, StateFingerprint = actFingerprint,
+                FailureKind = error == null ? null : failureKind ?? (lastActError == null ? FailureKinds.Empty : IsMissingIndexError(lastActError) ? FailureKinds.Arguments : FailureKinds.Illegal),
+                ExecutedUnsettled = actUnsettled, ReasoningBudgetExhausted = reasoningExhausted, RequiresConfiguration = requiresConfiguration, ToolRounds = rounds, ReadToolRounds = readToolRounds,
+                StreamDemoted = streamDemoted, ToolSummaries = exchange.ToolSummaries, Usage = accumulatedUsage, RequestsSpent = requestsSpent
+            };
+            EmitExchange(exchange, TryReadRunId(planStateJson), r);
+            return r;
+        }
 
         // The one place an act from the model -- a tool call or JSON in the reply text -- is executed.
         async Task<(string ResultJson, string? Error)> RunActAsync(string argumentsJson)
@@ -348,6 +352,7 @@ internal sealed partial class AgentLoop
                     return Receipt(budgetReason, failureKind: "budget");
 
                 var activeTools = channel == ActChannel.ReplyJson ? null : tools;
+                exchange.BeginRound(round + 1, channel, streamDemoted, messages, activeTools);
                 var outputCap = _settings().MaxOutputTokens;
                 var thinkingSuffix = ThinkingRequestBuilder.Build(resolved.Model.Model,
                     resolved.Model.ThinkingMode == "auto" ? resolved.Endpoint.ThinkingProtocol : resolved.Model.ThinkingMode,
@@ -424,10 +429,12 @@ internal sealed partial class AgentLoop
                 }
                 catch (ContextDispatchException ex)
                 {
+                    exchange.FinishRound(null, ex.Message);
                     return Receipt(ex.Message, failureKind: ex.Kind);
                 }
                 catch (Exception ex)
                 {
+                    exchange.FinishRound(null, ex.Message);
                     return Receipt(ex.Message,
                         requiresConfiguration: ex is LlmException { IsContextLimit: false, StatusCode: >= 400 and < 500 and not 408 and not 429 },
                         failureKind: FailureKinds.Of(ex) ?? FailureKinds.Transport);
@@ -455,6 +462,8 @@ internal sealed partial class AgentLoop
                     if (mayAct && ActJsonParser.TryParse(completion.Content, wholeReplyOnly: channel != ActChannel.ReplyJson, out var actJson))
                     {
                         var parsed = await RunActAsync(actJson);
+                        exchange.RecordToolCall("act", actJson, parsed.ResultJson, parsed.Error != null, isAct: true);
+                        exchange.FinishRound(completion, parsed.Error);
                         if (parsed.Error == null && stopAfterAct)
                         {
                             return planStateJson == null ? Receipt()
@@ -478,20 +487,15 @@ internal sealed partial class AgentLoop
                         var silent = string.IsNullOrWhiteSpace(completion.Content) && string.IsNullOrWhiteSpace(completion.Reasoning);
                         if (channel == ActChannel.StreamedTools && (silent || nudged))
                         {
+                            exchange.FinishRound(completion, silent ? "empty streamed reply" : "no tool call after nudge");
                             if (nudged) { TrimPriorNudgePair(messages); nudged = false; nudgeAllowed = false; }
-                            channel = Demote(resolved, channel, messages);
-                            streamDemoted = true;
-                            continue;
+                            channel = Demote(resolved, channel, messages); streamDemoted = true; continue;
                         }
-
-                        // Prose instead of a tool call: one short nudge on the same conversation keeps
-                        // the provider's prefix cache, unlike a fresh re-send.
                         if (!silent && !nudged && nudgeAllowed)
                         {
-                            nudged = true;
-                            messages.Add(LlmMessage.Assistant(completion.Content, null, completion.Reasoning));
-                            messages.Add(LlmMessage.User(ActNowNudge));
-                            continue;
+                            exchange.FinishRound(completion, "nudged to call act");
+                            nudged = true; messages.Add(LlmMessage.Assistant(completion.Content, null, completion.Reasoning));
+                            messages.Add(LlmMessage.User(ActNowNudge)); continue;
                         }
                     }
 
@@ -500,6 +504,7 @@ internal sealed partial class AgentLoop
                           ?? CompletionErrors.Empty(completion, completion.Reasoning, rounds)
                           ?? (stopAfterAct ? "The model did not call act." : null)
                         : null;
+                    exchange.FinishRound(completion, noActError);
                     return Receipt(
                         noActError,
                         reasoningExhausted: acted == null && CompletionErrors.IsReasoningBudgetExhausted(completion));
@@ -519,9 +524,8 @@ internal sealed partial class AgentLoop
                         LooksLikeTruncatedAct(call.ArgumentsJson) &&
                         !CanFillMissingIndex(call.ArgumentsJson, planStateJson)))
                 {
-                    channel = Demote(resolved, channel, messages);
-                    streamDemoted = true;
-                    continue;
+                    exchange.FinishRound(completion, "truncated act tool call");
+                    channel = Demote(resolved, channel, messages); streamDemoted = true; continue;
                 }
 
                 // Carry the provider's reasoning back with the tool-call turn: DeepSeek/Kimi thinking
@@ -554,17 +558,15 @@ internal sealed partial class AgentLoop
                         }
 
                         var actOutcome = await RunActAsync(call.ArgumentsJson);
+                        exchange.RecordToolCall(call.Name, call.ArgumentsJson, actOutcome.ResultJson, actOutcome.Error != null, isAct: true);
                         AppendToolResult(call, actOutcome.ResultJson);
-                        if (actOutcome.Error == null)
+                        if (actOutcome.Error == null && stopAfterAct)
                         {
-                            if (stopAfterAct)
-                            {
-                                // The rest of a combat turn the model planned in `then` (W3).
-                                return planStateJson == null ? Receipt()
-                                    : await ContinuePlanAsync(Receipt(), call.ArgumentsJson, planStateJson, cancellationToken, checkState, reportPhase);
-                            }
+                            exchange.FinishRound(completion, null);
+                            return planStateJson == null ? Receipt()
+                                : await ContinuePlanAsync(Receipt(), call.ArgumentsJson, planStateJson, cancellationToken, checkState, reportPhase);
                         }
-                        else if (channel == ActChannel.StreamedTools &&
+                        if (actOutcome.Error != null && channel == ActChannel.StreamedTools &&
                             IsMissingIndexError(actOutcome.Error) &&
                             LooksLikeTruncatedTargetAct(call.ArgumentsJson))
                         {
@@ -580,14 +582,12 @@ internal sealed partial class AgentLoop
 
                     readThisRound = true;
                     var toolJson = await ExecuteReadToolAsync(call.Name, call.ArgumentsJson, cancellationToken, checkState);
+                    exchange.RecordToolCall(call.Name, call.ArgumentsJson, toolJson, LooksLikeToolError(toolJson), isAct: false);
                     AppendToolResult(call, toolJson);
                 }
 
-                if (readThisRound)
-                {
-                    readToolRounds++;
-                }
-
+                exchange.FinishRound(completion, null);
+                if (readThisRound) readToolRounds++;
                 if (retryStreamedAct)
                 {
                     messages.RemoveRange(messagesBeforeToolCalls, messages.Count - messagesBeforeToolCalls);
@@ -989,9 +989,5 @@ internal sealed partial class AgentLoop
         }
     }
 
-    private static string InvokeCheckState(string json, Action<string>? checkState)
-    {
-        checkState?.Invoke(json);
-        return json;
-    }
+    private static string InvokeCheckState(string json, Action<string>? checkState) { checkState?.Invoke(json); return json; }
 }

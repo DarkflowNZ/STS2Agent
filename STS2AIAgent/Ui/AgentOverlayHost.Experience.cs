@@ -91,6 +91,20 @@ internal sealed partial class AgentOverlayHost
             index => PersistExperience(s => s.PauseHotkey = PauseKeys[index])));
 
         controls.Add(ExperienceCheck(Loc.T("记录战绩并提供给模型"), settings.RunJournalEnabled, (s, on) => s.RunJournalEnabled = on));
+        controls.Add(ExperienceCheck(Loc.T("记录完整模型交互（JSONL）"), settings.RecordExchanges, (s, on) => s.RecordExchanges = on));
+        controls.Add(UiFactory.Button(Loc.T("打开交互日志目录"), () =>
+        {
+            try
+            {
+                var dir = AgentRuntime.Instance.ExchangeLogDirectory;
+                Directory.CreateDirectory(dir);
+                OS.ShellOpen(dir);
+            }
+            catch (Exception ex)
+            {
+                WarnOnce("open exchange logs failed", ex);
+            }
+        }, UiFactory.ButtonKind.Ghost));
 
         controls.Add(UiFactory.Label(Loc.T("跨局风格偏好（可选）"), UiFactory.FontBody));
         var initialPreferences = preservedPreferencesDraft ?? settings.PlayerPreferences ?? string.Empty;

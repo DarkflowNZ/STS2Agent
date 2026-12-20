@@ -79,6 +79,8 @@ internal static partial class Loc
         map["暂停热键"] = "Pause key";
         map["不用热键"] = "No key";
         map["记录战绩并提供给模型"] = "Keep a run record and show it to the model";
+        map["记录完整模型交互（JSONL）"] = "Record full model exchanges (JSONL)";
+        map["打开交互日志目录"] = "Open exchange logs folder";
         map["一键游玩预设"] = "One-click play preset";
         map["省钱速通"] = "Economy";
         map["均衡游玩"] = "Balanced";

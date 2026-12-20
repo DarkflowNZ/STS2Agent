@@ -160,6 +160,12 @@ internal sealed class AgentTurnResult
     public int ReadToolRounds { get; init; }
 
     /// <summary>
+    /// Concise per-call summaries (e.g. <c>read_card_details -> ok</c>) for the in-game stream.
+    /// Keeps raw tool JSON out of the overlay while showing what the model inspected or why a call failed.
+    /// </summary>
+    public IReadOnlyList<string>? ToolSummaries { get; init; }
+
+    /// <summary>
     /// The turn re-sent its request without streaming because the streamed reply was unusable (empty,
     /// or a truncated act). The other half of the per-decision request count.
     /// </summary>

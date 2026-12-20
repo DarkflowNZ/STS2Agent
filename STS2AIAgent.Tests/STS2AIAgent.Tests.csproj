@@ -42,6 +42,7 @@
     <Compile Include="..\STS2AIAgent\Agent\PlayerLabels.cs" Link="Agent\PlayerLabels.cs" />
     <Compile Include="..\STS2AIAgent\Agent\DiagnosticExport.cs" Link="Agent\DiagnosticExport.cs" />
     <Compile Include="..\STS2AIAgent\Agent\DecisionLog.cs" Link="Agent\DecisionLog.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\ExchangeLog.cs" Link="Agent\ExchangeLog.cs" />
     <Compile Include="..\STS2AIAgent\Agent\DecisionContext.cs" Link="Agent\DecisionContext.cs" />
     <Compile Include="..\STS2AIAgent\Agent\StateViews.cs" Link="Agent\StateViews.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlaybookSections.cs" Link="Agent\PlaybookSections.cs" />
@@ -67,6 +68,7 @@
     <Compile Include="..\STS2AIAgent\Config\*.cs" Link="Config\%(Filename)%(Extension)" />
     <Compile Include="..\STS2AIAgent\Llm\*.cs" Link="Llm\%(Filename)%(Extension)" />
     <Compile Include="..\STS2AIAgent\Agent\AgentLoop.cs" Link="Agent\AgentLoop.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\AgentLoop.Exchange.cs" Link="Agent\AgentLoop.Exchange.cs" />
     <Compile Include="..\STS2AIAgent\Agent\AgentLoop.Arguments.cs" Link="Agent\AgentLoop.Arguments.cs" />
     <Compile Include="..\STS2AIAgent\Agent\AgentLoop.Probes.cs" Link="Agent\AgentLoop.Probes.cs" />
     <Compile Include="..\STS2AIAgent\Agent\AgentLoop.Decision.cs" Link="Agent\AgentLoop.Decision.cs" />
