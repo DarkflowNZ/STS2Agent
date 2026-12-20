@@ -96,13 +96,28 @@ internal sealed class TeamConversation
     /// </remarks>
     public string? BuildDecisionContext()
     {
-        var turns = SnapshotWithIntents();
-        return turns.Count == 0 ? null : JsonSerializer.Serialize(turns.Select(turn => new
+        object[] entries;
+        lock (_gate)
         {
-            speaker = turn.Role == "user" ? "human_teammate" : "ai_teammate",
-            message = turn.Text,
-            signal = turn.Intent?.Describe()
-        }));
+            if (_turns.Count == 0)
+            {
+                return null;
+            }
+
+            entries = new object[_turns.Count];
+            for (var i = 0; i < _turns.Count; i++)
+            {
+                var turn = _turns[i];
+                entries[i] = new
+                {
+                    speaker = turn.Role == "user" ? "human_teammate" : "ai_teammate",
+                    message = turn.Text,
+                    signal = IsExpiredSingleTurnSignal(turn) ? null : turn.Intent?.Describe()
+                };
+            }
+        }
+
+        return JsonSerializer.Serialize(entries);
     }
 
     /// <summary>
@@ -134,11 +149,6 @@ internal sealed class TeamConversation
     {
         lock (_gate)
         {
-            if (_scopeObserved && _combatScope == null)
-            {
-                return null;
-            }
-
             for (var index = _turns.Count - 1; index >= 0; index--)
             {
                 var turn = _turns[index];
@@ -146,7 +156,7 @@ internal sealed class TeamConversation
                     (string.Equals(intent.type, TeamIntent.FocusFire, StringComparison.Ordinal) ||
                      string.Equals(intent.type, TeamIntent.TargetAnnounce, StringComparison.Ordinal)))
                 {
-                    if (_scopeObserved && !string.Equals(turn.CombatScope, _combatScope, StringComparison.Ordinal))
+                    if (IsExpiredSingleTurnSignal(turn))
                     {
                         continue;
                     }
@@ -157,6 +167,23 @@ internal sealed class TeamConversation
         }
 
         return null;
+    }
+
+    private bool IsExpiredSingleTurnSignal(Turn turn)
+    {
+        if (turn.Intent is not { } intent)
+        {
+            return false;
+        }
+
+        var isSingleTurn = string.Equals(intent.type, TeamIntent.FocusFire, StringComparison.Ordinal)
+            || string.Equals(intent.type, TeamIntent.TargetAnnounce, StringComparison.Ordinal);
+        if (!isSingleTurn || !_scopeObserved)
+        {
+            return false;
+        }
+
+        return _combatScope == null || !string.Equals(turn.CombatScope, _combatScope, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -206,7 +233,12 @@ internal sealed class TeamConversation
 
     public void Clear()
     {
-        lock (_gate) _turns.Clear();
+        lock (_gate)
+        {
+            _turns.Clear();
+            _scopeObserved = false;
+            _combatScope = null;
+        }
     }
 
     private IReadOnlyList<Turn> SnapshotWithIntents()

@@ -7,13 +7,22 @@ internal enum CompanionSettingsSyncOutcome { Disconnected, Confirmed, Unconfirme
 internal readonly record struct CompanionSettingsSnapshot(CompanionConnection? Connection, AgentSettings Settings);
 
 /// <summary>Serializes settings pushes and only caches an acknowledgement for its original snapshot.</summary>
-internal sealed class CompanionSettingsSynchronizer
+internal sealed class CompanionSettingsSynchronizer : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private sealed record Confirmation(CompanionConnection Connection, string Fingerprint);
     private volatile Confirmation? _confirmed;
+    private int _disposed;
 
     public void Reset() => _confirmed = null;
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            _gate.Dispose();
+        }
+    }
 
     public async Task<CompanionSettingsSyncOutcome> SynchronizeAsync(
         Func<CompanionSettingsSnapshot> readCurrent, CancellationToken cancellationToken)

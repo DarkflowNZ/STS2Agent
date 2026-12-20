@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using STS2AIAgent.Config;
 using STS2AIAgent.Localization;
 
@@ -91,6 +93,14 @@ internal static class CoopLaunchPolicy
         return System.IO.Path.Combine(dir, $"{nameWithoutExt}.companion{ext}");
     }
 
+    private static readonly JsonSerializerOptions CompanionSettingsJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
     public static void SeedCompanionSettings(string mainSettingsPath, string companionSettingsPath)
     {
         if (string.IsNullOrWhiteSpace(mainSettingsPath) || string.IsNullOrWhiteSpace(companionSettingsPath))
@@ -103,14 +113,38 @@ internal static class CoopLaunchPolicy
         if (!string.IsNullOrEmpty(dir))
             System.IO.Directory.CreateDirectory(dir);
 
-        if (System.IO.File.Exists(mainSettingsPath))
-            System.IO.File.Copy(mainSettingsPath, companionSettingsPath, overwrite: true);
+        if (!System.IO.File.Exists(mainSettingsPath))
+            return;
+
+        var raw = System.IO.File.ReadAllText(mainSettingsPath);
+        var loaded = JsonSerializer.Deserialize<AgentSettings>(raw, CompanionSettingsJsonOptions);
+        if (loaded == null)
+            return;
+
+        var cloned = SettingsClone.Clone(loaded);
+        cloned.McpEnabled = false;
+        cloned.TurboRestoreFastMode = null;
+        cloned.SpectatorHighlightMs = 0;
+        cloned.EnsureValidShape();
+
+        var tmp = companionSettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            System.IO.File.WriteAllText(tmp, JsonSerializer.Serialize(cloned, CompanionSettingsJsonOptions));
+            System.IO.File.Move(tmp, companionSettingsPath, overwrite: true);
+        }
+        catch
+        {
+            try { if (System.IO.File.Exists(tmp)) System.IO.File.Delete(tmp); } catch (IOException) { }
+            throw;
+        }
     }
 
     public static CoopOccupancy FromRoomState(
         int playerCount,
         int maxPlayers,
-        IReadOnlyList<string>? connectedPlayerIds = null)
+        IReadOnlyList<string>? connectedPlayerIds = null,
+        string hostPlayerId = "1")
     {
         var occupied = connectedPlayerIds is { Count: > 0 } ? connectedPlayerIds.Count : playerCount;
         if (occupied < 1)
@@ -123,7 +157,7 @@ internal static class CoopLaunchPolicy
         {
             for (var i = 0; i < connectedPlayerIds.Count; i++)
             {
-                if (!string.Equals(connectedPlayerIds[i], "1", StringComparison.Ordinal))
+                if (!string.Equals(connectedPlayerIds[i], hostPlayerId, StringComparison.Ordinal))
                 {
                     companionSlots++;
                 }

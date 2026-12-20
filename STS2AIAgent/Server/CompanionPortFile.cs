@@ -7,7 +7,18 @@ internal static class CompanionPortFile
 
     public static void Write(int pid, int port)
     {
-        File.WriteAllText(PathFor(pid), port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var path = PathFor(pid);
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(tmp, port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { }
+            throw;
+        }
     }
 
     public static int? TryRead(int pid)
@@ -48,11 +59,16 @@ internal static class CompanionPortFile
             yield return published.Value;
         }
 
+        if (preferredPort is <= 0 or > 65535)
+        {
+            yield break;
+        }
+
         var nearby = Math.Min(LoopbackListener.NearbyPortCount, Math.Max(0, 65536 - preferredPort));
         for (var offset = 1; offset < nearby; offset++)
         {
             var port = preferredPort + offset;
-            if (seen.Add(port))
+            if (port is > 0 and <= 65535 && seen.Add(port))
             {
                 yield return port;
             }

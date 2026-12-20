@@ -37,7 +37,9 @@ internal static class CompanionProfileBootstrap
         foreach (var item in list)
         {
             if (item is JsonObject obj &&
-                string.Equals(obj["id"]?.GetValue<string>(), "STS2AIAgent", StringComparison.OrdinalIgnoreCase))
+                obj["id"] is JsonValue idVal &&
+                idVal.TryGetValue<string>(out var id) &&
+                string.Equals(id, "STS2AIAgent", StringComparison.OrdinalIgnoreCase))
             {
                 obj["is_enabled"] = true;
                 obj["source"] = "mods_directory";
@@ -108,7 +110,17 @@ internal static class CompanionProfileBootstrap
         }
 
         var json = EnsureModsAgreed(existing);
-        File.WriteAllText(dest, json);
+        var tmp = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, dest, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { }
+            throw;
+        }
         return dest;
     }
 

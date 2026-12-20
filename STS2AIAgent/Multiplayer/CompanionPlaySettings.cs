@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using STS2AIAgent.Config;
 
 namespace STS2AIAgent.Multiplayer;
@@ -127,5 +129,135 @@ internal sealed class CompanionPlaySettings
         // Spectator dwell is host-HUD-only; explicitly clear any value inherited from a seeded host config.
         settings.SpectatorHighlightMs = 0;
         settings.EnsureValidShape();
+    }
+
+    internal void AppendToHash(IncrementalHash hash)
+    {
+        HashInt(hash, Endpoints.Count);
+        foreach (var e in Endpoints)
+        {
+            HashBool(hash, e != null);
+            if (e == null) continue;
+            HashString(hash, e.Id);
+            HashString(hash, e.Name);
+            HashString(hash, e.BaseUrl);
+            HashString(hash, e.ThinkingProtocol);
+            HashString(hash, e.ApiKey);
+            HashBool(hash, e.Enabled);
+        }
+
+        HashInt(hash, Models.Count);
+        foreach (var m in Models)
+        {
+            HashBool(hash, m != null);
+            if (m == null) continue;
+            HashString(hash, m.Id);
+            HashString(hash, m.EndpointId);
+            HashString(hash, m.Model);
+            HashString(hash, m.DisplayName);
+            HashBool(hash, m.SupportsVision);
+            HashBool(hash, m.SupportsTools);
+            HashString(hash, m.ThinkingMode);
+            HashString(hash, m.ThinkingIntensity);
+            HashNullableInt(hash, m.ContextWindow);
+        }
+
+        HashString(hash, ConversationModelId);
+        HashString(hash, PlayModelId);
+        HashString(hash, VisionModelId);
+
+        HashInt(hash, RoleTests.Count);
+        foreach (var t in RoleTests)
+        {
+            HashBool(hash, t != null);
+            if (t == null) continue;
+            HashString(hash, t.Role);
+            HashString(hash, t.Status);
+            HashString(hash, t.CapabilityStatus);
+            HashString(hash, t.EndpointId);
+            HashString(hash, t.EndpointName);
+            HashString(hash, t.ModelId);
+            HashString(hash, t.ModelName);
+            HashString(hash, t.Fingerprint);
+            HashNullableInt(hash, t.StatusCode);
+            HashString(hash, t.Error);
+            HashString(hash, t.NextStep);
+            HashString(hash, t.TestedAt);
+        }
+
+        HashInt(hash, ModelTests.Count);
+        foreach (var t in ModelTests)
+        {
+            HashBool(hash, t != null);
+            if (t == null) continue;
+            HashString(hash, t.ModelId);
+            HashString(hash, t.Status);
+            HashString(hash, t.Tools);
+            HashString(hash, t.StreamToolArgs);
+            HashString(hash, t.ToolArgs);
+            HashString(hash, t.MaxTokensField);
+            HashInt(hash, t.ProbeVersion);
+            HashString(hash, t.Fingerprint);
+            HashString(hash, t.Error);
+            HashString(hash, t.TestedAt);
+        }
+
+        HashBool(hash, NonCombatOnlyEnabled);
+        HashNullableInt(hash, MaxSessionTokens);
+        HashNullableInt(hash, MaxSessionRequests);
+        HashNullableInt(hash, LlmRequestTimeoutSeconds);
+        HashString(hash, ReplyLanguage);
+        HashBool(hash, ProactiveChatEnabled);
+        HashString(hash, ProactiveChatTone);
+        HashString(hash, TurboMode);
+        HashBool(hash, AutopilotEnabled);
+        HashBool(hash, TurnPlansEnabled);
+        HashBool(hash, CombatMathEnabled);
+        HashString(hash, VisionMode);
+        HashBool(hash, RunJournalEnabled);
+        HashNullableInt(hash, MaxOutputTokens);
+        HashNullableDouble(hash, MinDecisionIntervalSeconds);
+        HashString(hash, PlayerPreferences);
+    }
+
+    internal static void HashString(IncrementalHash hash, string? value)
+    {
+        if (value == null)
+        {
+            HashInt(hash, -1);
+            return;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(value);
+        HashInt(hash, bytes.Length);
+        if (bytes.Length > 0) hash.AppendData(bytes);
+    }
+
+    internal static void HashBool(IncrementalHash hash, bool value) =>
+        hash.AppendData(value ? new byte[] { 1 } : new byte[] { 0 });
+
+    internal static void HashInt(IncrementalHash hash, int value)
+    {
+        Span<byte> buf = stackalloc byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(buf, value);
+        hash.AppendData(buf);
+    }
+
+    internal static void HashNullableInt(IncrementalHash hash, int? value)
+    {
+        HashBool(hash, value.HasValue);
+        if (value.HasValue) HashInt(hash, value.Value);
+    }
+
+    internal static void HashNullableDouble(IncrementalHash hash, double? value)
+    {
+        HashBool(hash, value.HasValue);
+        if (value.HasValue)
+        {
+            Span<byte> buf = stackalloc byte[8];
+            var normalized = value.Value == 0.0 ? 0.0 : value.Value;
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(buf, BitConverter.DoubleToInt64Bits(normalized));
+            hash.AppendData(buf);
+        }
     }
 }

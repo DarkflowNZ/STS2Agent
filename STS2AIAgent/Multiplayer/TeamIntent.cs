@@ -25,6 +25,8 @@ internal sealed record TeamIntent
     /// <summary>A potion slot, who is holding it, and who it is meant for.</summary>
     public const string PotionOwnership = "potion_ownership";
 
+    public const int MaxIdentifierLength = 128;
+
     public static readonly string[] KnownTypes = { FocusFire, TargetAnnounce, PotionOwnership };
 
     private TeamIntent(string type)
@@ -138,6 +140,11 @@ internal sealed record TeamIntent
 
         if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
         {
+            if (number < 0)
+            {
+                throw new ArgumentException($"intent.{name} must be a non-negative integer.");
+            }
+
             return number;
         }
 
@@ -157,6 +164,11 @@ internal sealed record TeamIntent
         }
 
         var text = value.GetString()?.Trim();
-        return string.IsNullOrEmpty(text) ? null : text;
+        if (string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        return text.Length > MaxIdentifierLength ? text[..MaxIdentifierLength] : text;
     }
 }

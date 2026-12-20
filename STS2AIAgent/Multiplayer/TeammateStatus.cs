@@ -65,12 +65,13 @@ internal readonly record struct TeammateStatus(
 
             var screen = Text(root, "screen");
             var combat = Object(root, "combat");
-            var inCombat = combat is { } combatPayload;
+            var inCombat = (Bool(root, "in_combat") ?? (combat is { }))
+                && !string.Equals(screen, "GAME_OVER", StringComparison.OrdinalIgnoreCase);
 
             // In combat the live party block is combat.players[]; outside it, run.players[]. Both
             // carry is_local, which is what decides who counts as the teammate.
-            var source = inCombat
-                ? ArrayOf(combat!.Value, "players")
+            var source = inCombat && combat is { } combatObj
+                ? ArrayOf(combatObj, "players")
                 : Object(root, "run") is { } run
                     ? ArrayOf(run, "players")
                     : System.Array.Empty<JsonElement>();
@@ -93,7 +94,7 @@ internal readonly record struct TeammateStatus(
                     Bool(player, "is_alive") ?? true));
             }
 
-            var handCount = inCombat ? ArrayOf(combat!.Value, "hand").Count : 0;
+            var handCount = inCombat && combat is { } handCombat ? ArrayOf(handCombat, "hand").Count : 0;
             return new TeammateStatus(screen, inCombat, players, handCount);
         }
         catch (JsonException)

@@ -60,9 +60,33 @@ internal static class SevereBugSweepTests
     {
         var launcher = AgentSourceFixture.Read("STS2AIAgent/Multiplayer/LocalDualInstanceLauncher.cs");
         Assert.Contains("startInfo.Environment[CompanionHostWatch.EnvironmentName]", launcher, StringComparison.Ordinal);
+        Assert.Contains("startInfo.Environment[CompanionHostWatch.StartTimeUtcTicksEnvironmentName]", launcher, StringComparison.Ordinal);
         var runtime = AgentSourceFixture.Read("STS2AIAgent/Agent/AgentRuntime.cs");
         Assert.Contains("WatchHostAsync(_lifetime.Token)", runtime, StringComparison.Ordinal);
         Assert.Contains("LocalDualInstanceLauncher.TryCloseCompanion()", runtime, StringComparison.Ordinal);
+    }
+
+    public static void HostWatchStartUtcTicksAndDstSafeComparison()
+    {
+        var nowUtc = new DateTime(2026, 11, 1, 8, 30, 0, DateTimeKind.Utc);
+        var ticksRaw = nowUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(CompanionHostWatch.TryReadHostStartUtc(" " + ticksRaw + " ", out var parsed));
+        Assert.Equal(DateTimeKind.Utc, parsed.Kind);
+        Assert.Equal(nowUtc, parsed);
+
+        Assert.False(CompanionHostWatch.TryReadHostStartUtc(null, out _));
+        Assert.False(CompanionHostWatch.TryReadHostStartUtc("", out _));
+        Assert.False(CompanionHostWatch.TryReadHostStartUtc("0", out _));
+        Assert.False(CompanionHostWatch.TryReadHostStartUtc("-10", out _));
+        Assert.False(CompanionHostWatch.TryReadHostStartUtc("not-ticks", out _));
+        Assert.False(CompanionHostWatch.TryReadHostStartUtc(long.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture), out _));
+
+        // Same instant expressed as UTC and Local must never trigger a DST/timezone false kill.
+        var asLocal = nowUtc.ToLocalTime();
+        Assert.False(CompanionHostWatch.IsDifferentProcess(nowUtc, asLocal));
+        Assert.False(CompanionHostWatch.IsDifferentProcess(asLocal, nowUtc));
+        Assert.False(CompanionHostWatch.IsDifferentProcess(nowUtc, nowUtc.AddSeconds(1)));
+        Assert.True(CompanionHostWatch.IsDifferentProcess(nowUtc, nowUtc.AddSeconds(5)));
     }
 
     // ---- OpenAI-compatible parsing -----------------------------------------------------------

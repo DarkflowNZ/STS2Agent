@@ -26,7 +26,14 @@ internal static class LocalDualInstanceLauncher
     private const string LogPrefix = "[STS2AIAgent.DualInstance]";
     private const string SteamAppId = "2868840";
     private static readonly SemaphoreSlim LaunchGate = new(1, 1);
+    private static readonly System.Net.Http.HttpClient HealthHttpClient = new(
+        new System.Net.Http.SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
+    {
+        Timeout = TimeSpan.FromSeconds(2)
+    };
     private static Process? _companionProcess;
+
+    private sealed class CompanionStartupFailedException(string message) : Exception(message);
     private static string? _startupPath;
     private static string? _sessionToken;
     private static CompanionConnection? _connection;
@@ -55,11 +62,15 @@ internal static class LocalDualInstanceLauncher
     /// <summary>Retire only our previously launched child, after an explicit root-menu request.</summary>
     public static async Task<(bool Ok, string Message)> PrepareForNewSessionAsync(CancellationToken cancellationToken)
     {
-        var process = _companionProcess;
+        Process? process = null;
         var result = await CompanionRetirement.TryRetireAsync(
             LaunchGate,
             token => GameThread.InvokeAsync<CompanionCloseStart>(
-                () => Task.FromResult(RequestCloseAtRoot(process, token)), TimeSpan.FromSeconds(5), token),
+                () =>
+                {
+                    process = _companionProcess;
+                    return Task.FromResult(RequestCloseAtRoot(process, token));
+                }, TimeSpan.FromSeconds(5), token),
             token => process!.WaitForExitAsync(token),
             () => ClearExitedCompanion(process),
             TimeSpan.FromSeconds(15), cancellationToken);
@@ -83,8 +94,15 @@ internal static class LocalDualInstanceLauncher
         // The only eligible process is the handle returned by our Process.Start, never the host.
         if (process.Id == System.Environment.ProcessId) return CompanionCloseStart.Failed;
         cancellationToken.ThrowIfCancellationRequested();
-        return process.CloseMainWindow() || process.HasExited
-            ? CompanionCloseStart.Closing : CompanionCloseStart.Failed;
+        try
+        {
+            return process.CloseMainWindow() || process.HasExited
+                ? CompanionCloseStart.Closing : CompanionCloseStart.Failed;
+        }
+        catch (InvalidOperationException)
+        {
+            return CompanionCloseStart.AlreadyExited;
+        }
     }
 
     private static void ClearExitedCompanion(Process? process)
@@ -180,8 +198,16 @@ internal static class LocalDualInstanceLauncher
             {
                 if (Connection == null && _sessionToken != null)
                 {
-                    var port = await WaitForHealthAsync(HttpServer.Instance.Port < 65535 ? HttpServer.Instance.Port + 1 : 8081,
-                        existing, TimeSpan.FromSeconds(10), cancellationToken);
+                    int? port;
+                    try
+                    {
+                        port = await WaitForHealthAsync(HttpServer.Instance.Port < 65535 ? HttpServer.Instance.Port + 1 : 8081,
+                            existing, TimeSpan.FromSeconds(10), cancellationToken);
+                    }
+                    catch (CompanionStartupFailedException ex)
+                    {
+                        return new DualLaunchResult { Ok = false, CompanionPid = existing.Id, Message = ex.Message };
+                    }
                     if (port != null)
                     {
                         Connection = new CompanionConnection(port.Value, existing.Id, _sessionToken);
@@ -189,12 +215,18 @@ internal static class LocalDualInstanceLauncher
                             Message = Loc.T("第二实例已就绪：PID {0}，API {1}", existing.Id, port.Value) };
                     }
                 }
-                return new DualLaunchResult
+                var existingExited = false;
+                try { existingExited = existing.HasExited; }
+                catch (InvalidOperationException) { existingExited = true; }
+                if (!existingExited)
                 {
-                    Ok = false,
-                    CompanionPid = _companionProcess.Id,
-                    Message = Loc.T("AI 队友窗口已经在运行。请查看该窗口；若要重新组队，请先正常关闭它。")
-                };
+                    return new DualLaunchResult
+                    {
+                        Ok = false,
+                        CompanionPid = existing.Id,
+                        Message = Loc.T("AI 队友窗口已经在运行。请查看该窗口；若要重新组队，请先正常关闭它。")
+                    };
+                }
             }
 
             var exited = _companionProcess;
@@ -305,6 +337,8 @@ internal static class LocalDualInstanceLauncher
         // or crashing the host never leaves an invisible AI teammate running and spending.
         startInfo.Environment[CompanionHostWatch.EnvironmentName] = System.Environment.ProcessId
             .ToString(System.Globalization.CultureInfo.InvariantCulture);
+        startInfo.Environment[CompanionHostWatch.StartTimeUtcTicksEnvironmentName] = Process.GetCurrentProcess()
+            .StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var sessionToken = CompanionConnection.CreateToken();
         startInfo.Environment[CompanionConnection.TokenEnvironment] = sessionToken;
         _sessionToken = sessionToken;
@@ -335,7 +369,22 @@ internal static class LocalDualInstanceLauncher
         // invite must not start a third game while this child is still alive.
         _companionProcess = process;
         CompanionAutoPlay = companionAutoPlay;
-        var readyPort = await WaitForHealthAsync(companionPort, process, TimeSpan.FromSeconds(90), cancellationToken);
+        int? readyPort;
+        try
+        {
+            readyPort = await WaitForHealthAsync(companionPort, process, TimeSpan.FromSeconds(90), cancellationToken);
+        }
+        catch (CompanionStartupFailedException ex)
+        {
+            Connection = null;
+            return new DualLaunchResult
+            {
+                Ok = false,
+                CompanionPort = companionPort,
+                CompanionPid = process.Id,
+                Message = ex.Message
+            };
+        }
         if (readyPort == null)
         {
             Connection = null;
@@ -362,12 +411,16 @@ internal static class LocalDualInstanceLauncher
 
     private static async Task<int?> WaitForHealthAsync(int preferredPort, Process process, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         IEnumerable<int> Candidates()
         {
             var startup = _startupPath == null ? null : CompanionStartupFile.Read(_startupPath, process.Id);
             if (startup?.Phase == "failed")
-                throw new IOException("Companion initialization failed: " + startup.Error);
+                throw new CompanionStartupFailedException("Companion initialization failed: " + startup.Error);
+            if (startup?.Phase == "listening" && startup.Port is > 0 and <= 65535)
+            {
+                yield return startup.Port.Value;
+                yield break;
+            }
             if (startup?.Port is > 0 and <= 65535) yield return startup.Port.Value;
             foreach (var port in CompanionPortFile.EnumerateCandidates(preferredPort, process.Id)) yield return port;
         }
@@ -375,11 +428,11 @@ internal static class LocalDualInstanceLauncher
         {
             try
             {
-                var json = await http.GetStringAsync($"http://127.0.0.1:{port}/health", cancellationToken);
+                var json = await HealthHttpClient.GetStringAsync($"http://127.0.0.1:{port}/health", cancellationToken);
                 return CompanionHealth.IsExpectedProcess(json, port, process.Id);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return false; }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or IOException or TaskCanceledException) { return false; }
         }, () => process.HasExited, timeout, cancellationToken);
     }
 }

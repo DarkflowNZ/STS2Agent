@@ -13,6 +13,7 @@ internal static class CompanionModStager
     public static string Prepare(string sourceDirectory, string gameDirectory)
     {
         var source = Artifacts(sourceDirectory);
+        var sourceDigests = ComputeDigests(source);
         var mods = Path.Combine(gameDirectory, "mods");
         var nested = Path.Combine(mods, "STS2AIAgent");
         var flat = File.Exists(Path.Combine(mods, Files[0]));
@@ -23,8 +24,9 @@ internal static class CompanionModStager
         if (replacing)
         {
             var current = Artifacts(destination);
-            if (Files.All(file => Digest(source[file]) == Digest(current[file]))) return destination;
-            if (flat || !IsUnchangedManagedCopy(destination, current))
+            var currentDigests = ComputeDigests(current);
+            if (Files.All(file => sourceDigests[file] == currentDigests[file])) return destination;
+            if (flat || !IsUnchangedManagedCopy(destination, currentDigests))
                 throw new IOException(Loc.T("本地模组与主窗口版本不同，文件已保留。请更新或移走这份手动安装：{0}", destination));
         }
 
@@ -36,13 +38,18 @@ internal static class CompanionModStager
         {
             Directory.CreateDirectory(staging);
             foreach (var file in Files) File.Copy(source[file], Path.Combine(staging, file));
-            File.WriteAllText(Path.Combine(staging, Marker), JsonSerializer.Serialize(
-                Files.ToDictionary(file => file, file => Digest(Path.Combine(staging, file)))));
+            File.WriteAllText(Path.Combine(staging, Marker), JsonSerializer.Serialize(sourceDigests));
             if (replacing) Directory.Move(destination, backup);
             try { Directory.Move(staging, destination); }
             catch
             {
-                if (Directory.Exists(backup)) Directory.Move(backup, destination);
+                try
+                {
+                    if (Directory.Exists(backup)) Directory.Move(backup, destination);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
                 throw;
             }
             // A cleanup failure must not turn a successfully installed copy into a launch failure.
@@ -52,7 +59,13 @@ internal static class CompanionModStager
         }
         finally
         {
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            try
+            {
+                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
         }
     }
 
@@ -76,14 +89,17 @@ internal static class CompanionModStager
         return files;
     }
 
-    private static bool IsUnchangedManagedCopy(string directory, Dictionary<string, string> files)
+    private static Dictionary<string, string> ComputeDigests(Dictionary<string, string> files) =>
+        Files.ToDictionary(file => file, file => Digest(files[file]));
+
+    private static bool IsUnchangedManagedCopy(string directory, Dictionary<string, string> currentDigests)
     {
         try
         {
             var path = Path.Combine(directory, Marker);
             if (new FileInfo(path).Length > 4096) return false;
             var hashes = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path));
-            return hashes?.Count == Files.Length && Files.All(file => hashes.TryGetValue(file, out var hash) && hash == Digest(files[file]));
+            return hashes?.Count == Files.Length && Files.All(file => hashes.TryGetValue(file, out var hash) && hash == currentDigests[file]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return false; }
     }

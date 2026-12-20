@@ -78,43 +78,49 @@ internal static class DualInstanceCoordinator
         // Backstop for callers that do not go through the HTTP executor: the game renames the
         // multiplayer save to *.VAL.corrupt when the save does not contain the local player id, so
         // both ids have to be checked before EnableFastMpENetHost/StartLocalLoadAsync can fire.
-        CoopSaveProbe.TryReadMultiplayerSaveNetIds(out var saveNetIds, out _);
-        var localPlayerId = CoopSaveProbe.ResolveLoadLocalPlayerId();
-        var hostMismatch = CoopSavePrecheckPolicy.DescribeHostMismatch(saveNetIds, localPlayerId);
-        if (hostMismatch != null)
+        var saveCheck = await GameThread.InvokeAsync(() =>
         {
-            return (false, hostMismatch);
-        }
+            CoopSaveProbe.TryReadMultiplayerSaveNetIds(out var saveNetIds, out _);
+            var localPlayerId = CoopSaveProbe.ResolveLoadLocalPlayerId();
+            var hostMismatch = CoopSavePrecheckPolicy.DescribeHostMismatch(saveNetIds, localPlayerId);
+            if (hostMismatch != null)
+            {
+                return hostMismatch;
+            }
 
-        if (!CoopSaveProbe.TryResolveCompanionClientId(out var companionClientId, out var companionIdError))
-        {
-            return (false, companionIdError!);
-        }
+            if (!CoopSaveProbe.TryResolveCompanionClientId(out var companionClientId, out var companionIdError))
+            {
+                return companionIdError!;
+            }
 
-        var companionMismatch = CoopSavePrecheckPolicy.DescribeCompanionMismatch(saveNetIds, companionClientId);
-        if (companionMismatch != null)
+            return CoopSavePrecheckPolicy.DescribeCompanionMismatch(saveNetIds, companionClientId);
+        }, TimeSpan.FromSeconds(10), cancellationToken);
+        if (saveCheck != null)
         {
-            return (false, companionMismatch);
+            return (false, saveCheck);
         }
 
         var retired = await LocalDualInstanceLauncher.PrepareForNewSessionAsync(cancellationToken);
         if (!retired.Ok) return retired;
 
+        FastMpRestoreState? fastMpBackup = null;
         try
         {
-            EnableFastMpENetHost();
             await GameThread.InvokeAsync(async () =>
             {
                 RequireRootMainMenu();
+                fastMpBackup = EnableFastMpENetHost();
                 return await GameActionService.StartLocalLoadAsync(cancellationToken);
-            }, TimeSpan.FromSeconds(5), cancellationToken);
+            }, TimeSpan.FromSeconds(10), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            await TryRestoreFastMpArgAsync(fastMpBackup);
             throw;
         }
         catch (Exception ex)
         {
+            await TryRestoreFastMpArgAsync(fastMpBackup);
             Log.Warn($"{LogPrefix} Continue local coop failed: {ex.Message}");
             return (false, Loc.T("读档开房失败：{0}", ex.Message));
         }
@@ -154,8 +160,8 @@ internal static class DualInstanceCoordinator
                 {
                     GameStateService.EnsureFourPlayerLobby();
                     return true;
-                });
-                var snapshot = await GetBootstrapSnapshotAsync();
+                }, TimeSpan.FromSeconds(10), cancellationToken);
+                var snapshot = await GetBootstrapSnapshotAsync(cancellationToken);
                 var autoSelectCharacter = AgentRuntime.Instance?.Settings?.CompanionAutoSelectCharacter ?? true;
                 var yieldAtRunChoice = externalCompanion || stopAtRunChoice?.Invoke() == true;
                 var next = CoopLaunchPolicy.NextCompanionBootstrapAction(
@@ -196,7 +202,7 @@ internal static class DualInstanceCoordinator
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         Log.Warn($"{LogPrefix} Companion bootstrap action {next} failed: {ex.Message}");
-                        await GameThread.WaitForNextFrameAsync();
+                        await Task.Delay(200, cancellationToken);
                     }
 
                     continue;
@@ -210,10 +216,14 @@ internal static class DualInstanceCoordinator
                     return true;
                 }
 
-                await GameThread.WaitForNextFrameAsync();
+                await Task.Delay(200, cancellationToken);
             }
 
             throw new TimeoutException("Timed out joining the local room.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
         }
         catch (Exception ex)
         {
@@ -224,26 +234,33 @@ internal static class DualInstanceCoordinator
 
     private static async Task OpenLocalFourPlayerLobbyAsync(CancellationToken cancellationToken)
     {
-        EnableFastMpENetHost();
         var hostStarted = false;
+        FastMpRestoreState? fastMpBackup = null;
         try
         {
             await GameThread.InvokeAsync(async () =>
             {
                 RequireRootMainMenu();
+                fastMpBackup = EnableFastMpENetHost();
                 hostStarted = true;
                 return await GameActionService.StartLocalFourPlayerHostAsync();
-            }, TimeSpan.FromSeconds(5), cancellationToken);
+            }, TimeSpan.FromSeconds(10), cancellationToken);
             await GameThread.InvokeAsync(() =>
             {
                 GameStateService.EnsureFourPlayerLobby();
                 return true;
-            });
+            }, TimeSpan.FromSeconds(10), cancellationToken);
             return;
         }
         catch (Exception ex) when (hostStarted && ex is not OperationCanceledException)
         {
+            await TryRestoreFastMpArgAsync(fastMpBackup);
             Log.Warn($"{LogPrefix} FastHost ENet lobby failed, falling back to debug lobby: {ex.Message}");
+        }
+        catch
+        {
+            await TryRestoreFastMpArgAsync(fastMpBackup);
+            throw;
         }
 
         await OpenMultiplayerTestAsync(cancellationToken);
@@ -252,10 +269,12 @@ internal static class DualInstanceCoordinator
         {
             GameStateService.EnsureFourPlayerLobby();
             return true;
-        });
+        }, TimeSpan.FromSeconds(10), cancellationToken);
     }
 
-    private static void EnableFastMpENetHost()
+    private readonly record struct FastMpRestoreState(object Args, bool HadKey, string? PreviousValue);
+
+    private static FastMpRestoreState EnableFastMpENetHost()
     {
         var field = ReflectedGameMembers.Field(typeof(CommandLineHelper), "_args")
             ?? typeof(CommandLineHelper).GetFields(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
@@ -263,27 +282,101 @@ internal static class DualInstanceCoordinator
         var args = field?.GetValue(null)
             ?? throw new InvalidOperationException(Loc.T("找不到 FastHost 命令行参数表。"));
 
+        var hadKey = false;
+        string? previousValue = null;
         if (args is Godot.Collections.Dictionary<string, string?> typedNullable)
         {
+            hadKey = typedNullable.TryGetValue("fastmp", out previousValue);
             typedNullable["fastmp"] = "host_standard";
         }
         else if (args is Godot.Collections.Dictionary<string, string> typed)
         {
+            hadKey = typed.TryGetValue("fastmp", out var existing);
+            previousValue = existing;
             typed["fastmp"] = "host_standard";
+        }
+        else if (args is System.Collections.IDictionary dict)
+        {
+            hadKey = dict.Contains("fastmp");
+            previousValue = hadKey ? dict["fastmp"] as string : null;
+            dict["fastmp"] = "host_standard";
         }
         else
         {
             var indexer = args.GetType().GetProperty("Item")
                 ?? throw new InvalidOperationException(Loc.T("FastHost 命令行参数表类型无法写入：{0}", args.GetType().FullName));
+            try
+            {
+                previousValue = indexer.GetValue(args, new object[] { "fastmp" }) as string;
+                hadKey = previousValue != null;
+            }
+            catch (TargetInvocationException)
+            {
+                hadKey = false;
+                previousValue = null;
+            }
             indexer.SetValue(args, "host_standard", new object[] { "fastmp" });
         }
 
+        var backup = new FastMpRestoreState(args, hadKey, previousValue);
         if (!CommandLineHelper.HasArg("fastmp"))
         {
+            RestoreFastMpArg(backup);
             throw new InvalidOperationException(Loc.T("写入 -fastmp 后 HasArg 仍为 false。type={0}", args.GetType().FullName));
         }
 
         Log.Info($"{LogPrefix} Injected -fastmp host_standard so Steam host uses ENet:33771 max=4");
+        return backup;
+    }
+
+    private static void RestoreFastMpArg(FastMpRestoreState? state)
+    {
+        if (state is not { } saved)
+        {
+            return;
+        }
+
+        if (saved.Args is Godot.Collections.Dictionary<string, string?> typedNullable)
+        {
+            if (saved.HadKey) typedNullable["fastmp"] = saved.PreviousValue;
+            else typedNullable.Remove("fastmp");
+        }
+        else if (saved.Args is Godot.Collections.Dictionary<string, string> typed)
+        {
+            if (saved.HadKey && saved.PreviousValue != null) typed["fastmp"] = saved.PreviousValue;
+            else typed.Remove("fastmp");
+        }
+        else if (saved.Args is System.Collections.IDictionary dict)
+        {
+            if (saved.HadKey) dict["fastmp"] = saved.PreviousValue;
+            else dict.Remove("fastmp");
+        }
+        else
+        {
+            var type = saved.Args.GetType();
+            if (saved.HadKey) type.GetProperty("Item")?.SetValue(saved.Args, saved.PreviousValue, new object[] { "fastmp" });
+        }
+    }
+
+    private static async Task TryRestoreFastMpArgAsync(FastMpRestoreState? state)
+    {
+        if (state == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await GameThread.InvokeAsync(() =>
+            {
+                RestoreFastMpArg(state);
+                return true;
+            }, TimeSpan.FromSeconds(5), CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
+        {
+            Log.Warn($"{LogPrefix} Failed to restore -fastmp argument: {ex.Message}");
+        }
     }
 
     private static async Task OpenMultiplayerTestAsync(CancellationToken cancellationToken)
@@ -296,7 +389,7 @@ internal static class DualInstanceCoordinator
             RequireRootMainMenu();
 
             return GameActionService.ExecuteInternalConsoleCommandAsync("multiplayer test");
-        });
+        }, TimeSpan.FromSeconds(10), cancellationToken);
         await WaitForScreenAsync(new[] { "MULTIPLAYER_LOBBY" }, TimeSpan.FromSeconds(20), cancellationToken);
     }
 
@@ -315,12 +408,12 @@ internal static class DualInstanceCoordinator
                 option_index = optionIndex,
                 client_context = new { source = "dual_instance", instance_role = InstanceRole.Current }
             });
-        });
+        }, TimeSpan.FromSeconds(10), cancellationToken);
     }
 
-    private static Task<string> GetScreenAsync()
+    private static Task<string> GetScreenAsync(CancellationToken cancellationToken)
     {
-        return GameThread.InvokeAsync(() => GameStateService.BuildStatePayload().screen);
+        return GameThread.InvokeAsync(() => GameStateService.CurrentScreenName(), TimeSpan.FromSeconds(10), cancellationToken);
     }
 
     private static Task<bool> IsRootMainMenuAsync(CancellationToken cancellationToken) =>
@@ -333,7 +426,7 @@ internal static class DualInstanceCoordinator
             throw new InvalidOperationException(Loc.T("请先回到主菜单，再邀请 AI 队友组队。"));
     }
 
-    private static Task<CompanionBootstrapSnapshot> GetBootstrapSnapshotAsync()
+    private static Task<CompanionBootstrapSnapshot> GetBootstrapSnapshotAsync(CancellationToken cancellationToken)
     {
         return GameThread.InvokeAsync(() =>
         {
@@ -346,7 +439,7 @@ internal static class DualInstanceCoordinator
                 payload.screen,
                 payload.available_actions ?? Array.Empty<string>(),
                 hasLobby);
-        });
+        }, TimeSpan.FromSeconds(10), cancellationToken);
     }
 
     private readonly record struct CompanionBootstrapSnapshot(
@@ -360,13 +453,13 @@ internal static class DualInstanceCoordinator
         while (DateTime.UtcNow < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var screen = await GetScreenAsync();
+            var screen = await GetScreenAsync(cancellationToken);
             if (screens.Contains(screen, StringComparer.OrdinalIgnoreCase))
             {
                 return;
             }
 
-            await GameThread.WaitForNextFrameAsync();
+            await Task.Delay(200, cancellationToken);
         }
 
         throw new TimeoutException($"Timed out waiting for screen {string.Join("/", screens)}.");

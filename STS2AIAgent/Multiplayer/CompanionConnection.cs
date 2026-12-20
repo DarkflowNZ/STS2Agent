@@ -43,11 +43,15 @@ internal sealed class CompanionConnection
     {
         if (string.IsNullOrWhiteSpace(message) || message.Length > TeamConversation.MaxMessageLength)
             throw new ArgumentException(Loc.T("请输入 1–2000 个字符的队伍消息。"));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(210));
         var data = await SendAsync(
             "message",
             intent is null ? new { message } : new { message, intent },
-            cancellationToken);
-        return data.GetProperty("reply").GetString() ?? Loc.T("队友没有返回文本。");
+            deadline.Token);
+        return data.TryGetProperty("reply", out var reply) && reply.ValueKind == JsonValueKind.String
+            ? reply.GetString() ?? Loc.T("队友没有返回文本。")
+            : Loc.T("队友没有返回文本。");
     }
 
     /// <summary>
@@ -72,6 +76,10 @@ internal sealed class CompanionConnection
 
             return await _http.GetStringAsync($"http://127.0.0.1:{_port}/state", deadline.Token);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception)
         {
             return null;
@@ -83,7 +91,9 @@ internal sealed class CompanionConnection
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(40));
         var data = await SendAsync("control", new { running }, deadline.Token);
-        return data.GetProperty("phase").GetString() ?? "unknown";
+        return data.TryGetProperty("phase", out var phase) && phase.ValueKind == JsonValueKind.String
+            ? phase.GetString() ?? "unknown"
+            : "unknown";
     }
 
     /// <summary>Pushes a whitelisted settings-only patch to the verified companion, without replay.</summary>
@@ -120,8 +130,13 @@ internal sealed class CompanionConnection
             using var response = await _http.SendAsync(request, deadline.Token);
             if (!response.IsSuccessStatusCode) return null;
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(deadline.Token));
-            if (body.RootElement.GetProperty("ok").ValueKind != JsonValueKind.True) return null;
-            return body.RootElement.GetProperty("data").Deserialize<CompanionJevSnapshot>();
+            if (body.RootElement.ValueKind != JsonValueKind.Object
+                || !body.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
+                || !body.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+            return data.Deserialize<CompanionJevSnapshot>();
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException or System.IO.IOException)
         {
@@ -146,9 +161,23 @@ internal sealed class CompanionConnection
         request.Headers.Add(TokenHeader, _token);
         request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, cancellationToken);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        if (!response.IsSuccessStatusCode || !body.RootElement.GetProperty("ok").GetBoolean())
+        if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException(Loc.T("队友未能确认请求，请查看队友窗口中的状态。请求不会自动重发。"));
-        return body.RootElement.GetProperty("data").Clone();
+        try
+        {
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            if (body.RootElement.ValueKind != JsonValueKind.Object
+                || !body.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
+                || !body.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidOperationException(Loc.T("队友未能确认请求，请查看队友窗口中的状态。请求不会自动重发。"));
+            }
+
+            return data.Clone();
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException(Loc.T("队友未能确认请求，请查看队友窗口中的状态。请求不会自动重发。"));
+        }
     }
 }

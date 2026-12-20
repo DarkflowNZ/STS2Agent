@@ -142,4 +142,25 @@ internal static class TeammateStatusTests
         Assert.Contains("未知", line);
         Assert.False(line.Contains("0/", StringComparison.Ordinal));
     }
+
+    public static void GameOverReportsNotInCombat()
+    {
+        var withCombat = """
+            {"screen":"GAME_OVER","in_combat":true,"combat":{"hand":[{"i":0}],"players":[
+            {"player_id":"p2","is_local":true,"is_alive":false,"current_hp":0,"max_hp":66}]},"run":{"players":[
+            {"player_id":"p2","is_local":true,"is_alive":false,"current_hp":0,"max_hp":66}]}}
+            """;
+        var status = TeammateStatus.Parse(withCombat);
+        Assert.Equal("GAME_OVER", status.Screen);
+        Assert.False(status.InCombat);
+        Assert.Equal(0, status.HandCount);
+
+        var flagOnly = """
+            {"screen":"COMBAT","in_combat":true,"run":{"players":[
+            {"player_id":"p2","is_local":true,"is_alive":true,"current_hp":20,"max_hp":66}]}}
+            """;
+        var flagStatus = TeammateStatus.Parse(flagOnly);
+        Assert.True(flagStatus.InCombat);
+        Assert.Equal(0, flagStatus.HandCount);
+    }
 }

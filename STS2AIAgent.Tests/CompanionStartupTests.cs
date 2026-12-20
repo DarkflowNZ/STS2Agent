@@ -337,16 +337,22 @@ internal static class CompanionStartupTests
             Expect<ArgumentException>(() => CoopLaunchPolicy.CompanionSettingsPath(""));
             Expect<InvalidOperationException>(() => CoopLaunchPolicy.SeedCompanionSettings(isolated, isolated));
 
-            File.WriteAllText(isolated, "{\"main\":true}");
+            File.WriteAllText(isolated, "{\"maxSessionRequests\":42,\"mcpEnabled\":true,\"turboRestoreFastMode\":\"Fast\",\"spectatorHighlightMs\":400}");
             Assert.False(File.Exists(derived));
             CoopLaunchPolicy.SeedCompanionSettings(isolated, derived);
             Assert.True(File.Exists(derived));
-            Assert.Equal("{\"main\":true}", File.ReadAllText(derived));
+            var seeded = new SettingsStore(derived).Load();
+            Assert.Equal(42, seeded.MaxSessionRequests);
+            Assert.False(seeded.McpEnabled);
+            Assert.Null(seeded.TurboRestoreFastMode);
+            Assert.Equal(0, seeded.SpectatorHighlightMs);
 
-            File.WriteAllText(derived, "{\"companion\":true}");
-            File.WriteAllText(isolated, "{\"main\":updated}");
+            File.WriteAllText(derived, "{\"maxSessionRequests\":7}");
+            File.WriteAllText(isolated, "{\"maxSessionRequests\":99,\"mcpEnabled\":true}");
             CoopLaunchPolicy.SeedCompanionSettings(isolated, derived);
-            Assert.Equal("{\"main\":updated}", File.ReadAllText(derived));
+            var reseeded = new SettingsStore(derived).Load();
+            Assert.Equal(99, reseeded.MaxSessionRequests);
+            Assert.False(reseeded.McpEnabled);
         }
         finally
         {
@@ -367,6 +373,38 @@ internal static class CompanionStartupTests
         Assert.True(ports.Contains(18081));
         CompanionPortFile.Delete(pid);
         Assert.True(CompanionPortFile.TryRead(pid) == null);
+    }
+
+    public static void FromRoomStateSupportsCustomHostPlayerId()
+    {
+        var occupancy = CoopLaunchPolicy.FromRoomState(2, 4, new[] { "100", "1001" }, hostPlayerId: "100");
+        Assert.Equal(2, occupancy.Occupied);
+        Assert.Equal(4, occupancy.Max);
+        Assert.Equal(2, occupancy.FreeSlots);
+        Assert.True(occupancy.KeepsFourPlayerLobby);
+        Expect<InvalidOperationException>(() => CoopLaunchPolicy.FromRoomState(2, 4, new[] { "100", "1001" }));
+    }
+
+    public static void CompanionProfileBootstrapHandlesNonStringModId()
+    {
+        var raw = """
+            {"mod_settings":{"mods_enabled":false,"mod_list":[{"id":123,"is_enabled":false},{"id":null},{"id":true},{"id":"STS2AIAgent","is_enabled":false}]}}
+            """;
+        var updated = System.Text.Json.Nodes.JsonNode.Parse(CompanionProfileBootstrap.EnsureModsAgreed(raw))!;
+        Assert.True(updated["mod_settings"]!["mods_enabled"]!.GetValue<bool>());
+        var list = updated["mod_settings"]!["mod_list"]!.AsArray();
+        Assert.Equal(4, list.Count);
+        Assert.True(list[3]!["is_enabled"]!.GetValue<bool>());
+        Assert.Equal("mods_directory", list[3]!["source"]!.GetValue<string>());
+    }
+
+    public static void CompanionPortFileSkipsInvalidPreferredPorts()
+    {
+        const int pid = 424243;
+        CompanionPortFile.Delete(pid);
+        Assert.Equal(0, CompanionPortFile.EnumerateCandidates(0, pid).Count());
+        Assert.Equal(0, CompanionPortFile.EnumerateCandidates(-5, pid).Count());
+        Assert.Equal(0, CompanionPortFile.EnumerateCandidates(70000, pid).Count());
     }
 
     public static void CompanionBootstrapDoesNotHostLobby()

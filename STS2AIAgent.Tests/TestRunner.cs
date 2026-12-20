@@ -226,6 +226,7 @@ internal static class TestRunner
         yield return ("Sweep.HostWatchPid", () => { SevereBugSweepTests.HostWatchReadsPidAndDetectsAbsence(); return Task.CompletedTask; });
         yield return ("Sweep.HostWatchExitedHost", () => Task.Run(SevereBugSweepTests.HostWatchReportsAnExitedHostGone));
         yield return ("Sweep.LauncherHandsHostPid", () => { SevereBugSweepTests.TheLauncherHandsTheHostPidToTheCompanion(); return Task.CompletedTask; });
+        yield return ("Sweep.HostWatchUtcAndDst", () => { SevereBugSweepTests.HostWatchStartUtcTicksAndDstSafeComparison(); return Task.CompletedTask; });
         yield return ("Sweep.SseLeadingComment", () => { SevereBugSweepTests.SseWithLeadingCommentIsStillSse(); return Task.CompletedTask; });
         yield return ("Sweep.LooseToolCalls", () => { SevereBugSweepTests.LooseToolCallShapesStillParse(); return Task.CompletedTask; });
         yield return ("Sweep.StreamedToolCallIds", () => { SevereBugSweepTests.StreamedToolCallKeepsItsIdAndSurvivesWithoutOne(); return Task.CompletedTask; });
@@ -288,6 +289,9 @@ internal static class TestRunner
         yield return ("CoopStartup.ProfileMods", () => Task.Run(CompanionStartupTests.CompanionProfileEnablesTheMod));
         yield return ("CoopStartup.SettingsIsolation", () => Task.Run(CompanionStartupTests.SettingsPathCanBeIsolated));
         yield return ("CoopStartup.PortFile", () => Task.Run(CompanionStartupTests.CompanionPortFileRoundTrip));
+        yield return ("CoopStartup.CustomHostPlayerId", () => Task.Run(CompanionStartupTests.FromRoomStateSupportsCustomHostPlayerId));
+        yield return ("CoopStartup.ProfileNonStringModId", () => Task.Run(CompanionStartupTests.CompanionProfileBootstrapHandlesNonStringModId));
+        yield return ("CoopStartup.PortFileSkipsInvalidPreferred", () => Task.Run(CompanionStartupTests.CompanionPortFileSkipsInvalidPreferredPorts));
         yield return ("CoopStartup.CompanionDoesNotHost", () => Task.Run(CompanionStartupTests.CompanionBootstrapDoesNotHostLobby));
         yield return ("CoopStartup.HumanChoiceHoldsClock", () => Task.Run(CompanionStartupTests.BootstrapHoldsTheClockOnlyWhileAHumanChooses));
         yield return ("CoopStartup.ExternalYieldsAtRunChoices", () => Task.Run(CompanionStartupTests.ExternalCompanionBootstrapYieldsAtRunChoiceScreens));
@@ -653,6 +657,8 @@ internal static class TestRunner
         yield return ("TeamIntent.FocusFireConstrains", () => Task.Run(TeamIntentTests.FocusFireBecomesAConstraintOnTheNextDecision));
         yield return ("TeamIntent.NewestAnnouncementWins", () => Task.Run(TeamIntentTests.ALaterAnnouncementSupersedesAnEarlierOne));
         yield return ("TeamIntent.NoAnnouncementNoConstraint", () => Task.Run(TeamIntentTests.WithoutAnAnnouncementThereIsNoConstraint));
+        yield return ("TeamIntent.NegativeAndCap", () => Task.Run(TeamIntentTests.NegativeIndicesRejectedAndOversizedStringsCapped));
+        yield return ("TeamIntent.ExpiredSignalAndClearScope", () => Task.Run(TeamIntentTests.ExpiredSingleTurnSignalOmittedAndClearResetsScope));
         yield return ("TeammateStatus.HttpEnvelope", () => Task.Run(TeammateStatusTests.ReadsTheActualHttpEnvelope));
         yield return ("TeammateStatus.RejectsErrorEnvelope", () => Task.Run(TeammateStatusTests.RejectsFailedOrMalformedHttpEnvelopes));
         yield return ("TeammateStatus.Combat", () => Task.Run(TeammateStatusTests.ReadsTheCompanionLocalPlayerInCombat));
@@ -661,6 +667,7 @@ internal static class TestRunner
         yield return ("TeammateStatus.Downed", () => Task.Run(TeammateStatusTests.ADownedTeammateSaysSoInsteadOfShowingEnergy));
         yield return ("TeammateStatus.UnreadableIsEmpty", () => Task.Run(TeammateStatusTests.NothingReadableProducesNoLineRatherThanAGuess));
         yield return ("TeammateStatus.UnknownHealthStaysUnknown", () => Task.Run(TeammateStatusTests.MissingHealthStaysUnknownRatherThanZero));
+        yield return ("TeammateStatus.GameOverNotInCombat", () => Task.Run(TeammateStatusTests.GameOverReportsNotInCombat));
         yield return ("AgentLoop.PlayOnce", AgentLoopTests.PlayOnce_ExecutesSingleValidatedAct);
         yield return ("AgentLoop.CrystalArgs", AgentLoopTests.PlayOnce_ForwardsCrystalSphereArguments);
         yield return ("AgentTools.CrystalSchema", () => Task.Run(AgentLoopTests.ActToolSchema_IncludesCrystalSphereArguments));

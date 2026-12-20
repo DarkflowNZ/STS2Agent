@@ -176,4 +176,65 @@ internal static class TeamIntentTests
         conversation.ObserveCombatScope(reward);
         Assert.Null(conversation.LatestFocusFire());
     }
+
+    public static void NegativeIndicesRejectedAndOversizedStringsCapped()
+    {
+        foreach (var body in new[]
+                 {
+                     """{"intent":{"type":"focus_fire","enemy_index":-1}}""",
+                     """{"intent":{"type":"target_announce","enemy_index":-3}}""",
+                     """{"intent":{"type":"potion_ownership","potion_index":-2}}"""
+                 })
+        {
+            var threw = false;
+            try
+            {
+                TeamIntent.Parse(Body(body));
+            }
+            catch (ArgumentException)
+            {
+                threw = true;
+            }
+
+            Assert.True(threw, "expected refusal for negative index in " + body);
+        }
+
+        var longPlayer = new string('p', 200);
+        var longPotion = new string('x', 250);
+        var parsed = TeamIntent.Parse(Body(
+            "{\"intent\":{\"type\":\"potion_ownership\",\"potion_index\":0,\"player_id\":\"" + longPlayer + "\",\"potion_id\":\"" + longPotion + "\"}}"))!;
+        Assert.Equal(TeamIntent.MaxIdentifierLength, parsed.player_id!.Length);
+        Assert.Equal(TeamIntent.MaxIdentifierLength, parsed.potion_id!.Length);
+    }
+
+    public static void ExpiredSingleTurnSignalOmittedAndClearResetsScope()
+    {
+        var conversation = new TeamConversation();
+        var turn1 = TeamConversation.CombatScopeFromStateJson("""{"screen":"COMBAT","turn":1}""");
+        var turn2 = TeamConversation.CombatScopeFromStateJson("""{"screen":"COMBAT","turn":2}""");
+
+        conversation.ObserveCombatScope(turn1);
+        conversation.Add("user", "focus left", TeamIntent.Parse(Body("""{"intent":{"type":"focus_fire","enemy_index":0}}""")));
+        conversation.Add("user", "save potion", TeamIntent.Parse(Body("""{"intent":{"type":"potion_ownership","potion_index":0,"player_id":"p1","potion_id":"BLOCK_POTION"}}""")));
+
+        using (var live = JsonDocument.Parse(conversation.BuildDecisionContext()!))
+        {
+            Assert.Contains("focus_fire", live.RootElement[0].GetProperty("signal").GetString());
+            Assert.Contains("potion_ownership", live.RootElement[1].GetProperty("signal").GetString());
+        }
+
+        // Next turn omits expired focus_fire signal while keeping chat text and persistent potion_ownership.
+        conversation.ObserveCombatScope(turn2);
+        using (var expired = JsonDocument.Parse(conversation.BuildDecisionContext()!))
+        {
+            Assert.Equal("focus left", expired.RootElement[0].GetProperty("message").GetString());
+            Assert.Equal(JsonValueKind.Null, expired.RootElement[0].GetProperty("signal").ValueKind);
+            Assert.Contains("potion_ownership", expired.RootElement[1].GetProperty("signal").GetString());
+        }
+
+        // Clear resets observed scope so a fresh conversation without scope observation behaves normally.
+        conversation.Clear();
+        conversation.Add("user", "new fight", TeamIntent.Parse(Body("""{"intent":{"type":"target_announce","enemy_index":2}}""")));
+        Assert.Equal(2, conversation.LatestFocusFire()!.enemy_index);
+    }
 }

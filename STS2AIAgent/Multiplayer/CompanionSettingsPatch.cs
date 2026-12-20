@@ -47,22 +47,25 @@ internal sealed class CompanionSettingsPatch
     };
 
     /// <summary>Comparison key only; never export the serialized patch or its key.</summary>
-    public string Fingerprint()
-    {
-        var content = System.Text.Json.JsonSerializer.Serialize(new
-        {
-            DualLayerCoopEnabled, JevBaseUrl, JevApiKey, JevModel, JevProtocol = STS2AIAgent.Llm.JevProtocol.Normalize(JevProtocol), JevConfidenceThreshold, JevRequestTimeoutSeconds, PlaySettings
-        });
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
-    }
+    public string Fingerprint() => Convert.ToHexString(ComputeDigest());
 
     public bool HasSameValues(CompanionSettingsPatch other) =>
-        other != null && DualLayerCoopEnabled == other.DualLayerCoopEnabled
-        && JevBaseUrl == other.JevBaseUrl && JevApiKey == other.JevApiKey && JevModel == other.JevModel
-        && STS2AIAgent.Llm.JevProtocol.Normalize(JevProtocol) == STS2AIAgent.Llm.JevProtocol.Normalize(other.JevProtocol)
-        && JevConfidenceThreshold == other.JevConfidenceThreshold
-        && JevRequestTimeoutSeconds == other.JevRequestTimeoutSeconds
-        && System.Text.Json.JsonSerializer.Serialize(PlaySettings) == System.Text.Json.JsonSerializer.Serialize(other.PlaySettings);
+        other != null && CryptographicOperations.FixedTimeEquals(ComputeDigest(), other.ComputeDigest());
+
+    private byte[] ComputeDigest()
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        CompanionPlaySettings.HashBool(hash, DualLayerCoopEnabled);
+        CompanionPlaySettings.HashString(hash, JevBaseUrl);
+        CompanionPlaySettings.HashString(hash, JevApiKey);
+        CompanionPlaySettings.HashString(hash, JevModel);
+        CompanionPlaySettings.HashString(hash, STS2AIAgent.Llm.JevProtocol.Normalize(JevProtocol));
+        CompanionPlaySettings.HashNullableDouble(hash, JevConfidenceThreshold);
+        CompanionPlaySettings.HashNullableInt(hash, JevRequestTimeoutSeconds);
+        CompanionPlaySettings.HashBool(hash, PlaySettings != null);
+        PlaySettings?.AppendToHash(hash);
+        return hash.GetHashAndReset();
+    }
 
     public bool IsValid => JevBaseUrl is { Length: <= 2048 } && JevApiKey is { Length: <= 4096 }
         && JevModel is { Length: <= 256 } && JevProtocol is { Length: <= 64 } && double.IsFinite(JevConfidenceThreshold)

@@ -19,7 +19,11 @@ internal sealed partial class AgentRuntime
             return;
         }
 
-        var hostStart = CompanionHostWatch.TryReadStartTime(hostPid);
+        var hostStart = CompanionHostWatch.TryReadHostStartUtc(
+                Environment.GetEnvironmentVariable(CompanionHostWatch.StartTimeUtcTicksEnvironmentName),
+                out var envHostStartUtc)
+            ? envHostStartUtc
+            : CompanionHostWatch.TryReadStartTime(hostPid);
         try
         {
             while (!cancellationToken.IsCancellationRequested)
