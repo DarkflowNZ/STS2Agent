@@ -21,7 +21,7 @@ internal static class UnlockScreenContractTests
         var unlockScreenIndex = resolveBody.IndexOf(
             "if(currentScreenisNUnlockScreen)", StringComparison.Ordinal);
         var visibleGridIndex = resolveBody.IndexOf(
-            "GetVisibleGridCardHolders(rootNode).Count>0", StringComparison.Ordinal);
+            "HasVisibleGridCardHolder(rootNode)", StringComparison.Ordinal);
         Assert.True(unlockScreenIndex >= 0, "NUnlockScreen must have an explicit screen-resolution branch.");
         Assert.True(visibleGridIndex >= 0, "The visible card-grid fallback must remain covered by the regression test.");
         Assert.True(

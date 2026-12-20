@@ -158,7 +158,8 @@ internal static class GameStateServiceRelocationContractTests
         // v0.113.0: AscensionHelper titles/descriptions take the run's GameMode (Blitz has its own ladder).
         ["BuildAscensionEffectPayloads"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "be1171537502db9de5fc2b6d1f55059163f0c3ee8c501762de22b62f54caefe4"),
         ["TryCoerceText"] = ("STS2AIAgent/Game/GameStateService.cs", "bcbd545c25921f20cf18e1887341635b364af4685b7c631290832b09e74cd08d"),
-        ["NormalizeCardRulesText"] = ("STS2AIAgent/Game/GameStateService.cs", "9038d00cc5f79647568411e56dd18468d8b5104a1f19afd67cbbb578c1893e2a"),
+        // WP-2 (O-06): uses pre-compiled CardMarkupRegex/CardWhitespaceRegex instances.
+        ["NormalizeCardRulesText"] = ("STS2AIAgent/Game/GameStateService.cs", "194911d85bb138b1feb10fa65717a77f33cc284980ceebc8544e241ad86a0c19"),
         ["GetProceedButton"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "3677b9f438d88ed0cd3d9851593dd6bb406088d4bc58c450ae16af334349375d"),
         ["GetCardsViewBackButton"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "ea37a038aa53400f48b4134d9cdaffcb496f7bbffe32ad1cf687026bc3058553"),
         ["ResolveEnemyTarget"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "cc081fad7e89fd5ea752f7e9fbc0772614ad6cae2c0a59c810dea2d205a86897"),
@@ -210,7 +211,8 @@ internal static class GameStateServiceRelocationContractTests
         ["BuildGameOverPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "b152e93a13d1239bf1c9817b9cb33220f397ac755ea3667968fdf6175c2cc1ce"),
         ["VerifyGameOverProgressSave"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "f417813a51c483c31608d612aefbe040cce4bdf6a97e4a6ec5f81f49b9dbfe0d"),
         ["BuildHandCardPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "1759d35acd111f193f4fef2c79023b7761262f5bfe78716d41d2d2a7210b045f"),
-        ["GetModelIdEntry"] = ("STS2AIAgent/Game/GameStateService.cs", "a6bc7fd47caee58200cf2b4af006c24a62f11e89f3154de19bec4fb4abe8e745"),
+        // WP-2 (O-06): reads AbstractModel.Id.Entry directly instead of reflection.
+        ["GetModelIdEntry"] = ("STS2AIAgent/Game/GameStateService.cs", "bdf8218142332dd0b5083b7549983086e473735a884592ff2391f59a1d558adf"),
         ["BuildEnemyPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "61cf445651f34aa4415d3861c84c2fbf8aebb6de39f790eb3456cded6735b6f6"),
         ["BuildCreaturePowerPayloads"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "125f19a815ca7f18402d59d72f717080fefb159268277c7121c3e711dd2ffaa1"),
         ["PlayerSpawnsPets"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "5998f0868d8fcb58cfa48018370e63151a60e61477a5b0b22f05d128b02cd257"),
@@ -327,7 +329,8 @@ internal static class GameStateServiceRelocationContractTests
         ["ModalButtonNameContains"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "1e5d0143fd6f33c1de424a527fda0059a4771df8f8d683b20e58cc55b89476bd"),
         ["ResolveUnderlyingScreen"] = ("STS2AIAgent/Game/GameStateService.cs", "64f82250ecbd2761b4a1357c0338d52098ff20199e830088335aa7187fb0ea81"),
         // v0.113.0: Blitz/Dread/custom-run screens resolve to CHARACTER_SELECT.
-        ["ResolveNonModalScreen"] = ("STS2AIAgent/Game/GameStateService.cs", "deccdf3e87d97af8ac9e70d1440817bb1a4f66b513870737b42f3b3dfb03ea4d"),
+        // WP-2 (O-06): short-circuits grid scan via HasVisibleGridCardHolder and skips non-grid screens.
+        ["ResolveNonModalScreen"] = ("STS2AIAgent/Game/GameStateService.cs", "e701e5a8f53b97455c1c72ade31469d0a7b25a275d4b89522fd6fc1a9a82951e"),
         ["GetButtonLabel"] = ("STS2AIAgent/Game/GameStateService.cs", "9b0d763716172010536f3bb1c9fa377876ce7e70f607735a2efdc4baf62a5603"),
         ["TryGetMapScreen"] = ("STS2AIAgent/Game/GameStateService.cs", "b46f520ac4004903cbb21e1d8a7a851d59804d9daafc0ee8d61f075af933ec0e"),
         ["FindDescendants"] = ("STS2AIAgent/Game/GameStateService.cs", "723b112cc6fade648b6bf51f33278dcaa3568efc3c855efd3369801410d699fe"),

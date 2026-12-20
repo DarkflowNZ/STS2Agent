@@ -487,6 +487,12 @@ internal static partial class GameActionService
             await WaitForNextFrameAsync();
         }
 
+        if (!GodotObject.IsInstanceValid(cardRewardScreen) ||
+            !ReferenceEquals(ActiveScreenContext.Instance.GetCurrentScreen(), cardRewardScreen))
+        {
+            return IsRewardFlowStable();
+        }
+
         var options = GameStateService.GetCardRewardOptions(cardRewardScreen);
         var resolution = RewardChoicePolicy.Resolve(choice.ConsumePendingChoice(), options.Count);
 

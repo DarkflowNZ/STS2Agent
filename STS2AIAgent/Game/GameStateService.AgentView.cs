@@ -134,6 +134,16 @@ internal static partial class GameStateService
         GameOverPayload? gameOver)
     {
         var glossaryTerms = new HashSet<string>(StringComparer.Ordinal);
+        object[]? drawStacks = null;
+        object[]? discardStacks = null;
+        object[]? exhaustStacks = null;
+        if (combat != null || run != null)
+        {
+            var playerCombatState = GetLocalPlayer(combatState)?.PlayerCombatState;
+            drawStacks = BuildAgentCardStacks(PileCards(playerCombatState?.DrawPile), glossaryTerms);
+            discardStacks = BuildAgentCardStacks(PileCards(playerCombatState?.DiscardPile), glossaryTerms);
+            exhaustStacks = BuildAgentCardStacks(PileCards(playerCombatState?.ExhaustPile), glossaryTerms);
+        }
 
         return new
         {
@@ -145,8 +155,8 @@ internal static partial class GameStateService
             session,
             turn,
             available_actions = availableActions,
-            combat = BuildAgentCombatPayload(combatState, combat, glossaryTerms),
-            run = BuildAgentRunPayload(combatState, runState, run, screen, glossaryTerms),
+            combat = BuildAgentCombatPayload(combatState, combat, glossaryTerms, drawStacks, discardStacks, exhaustStacks),
+            run = BuildAgentRunPayload(runState, run, screen, glossaryTerms, drawStacks, discardStacks, exhaustStacks),
             multiplayer = BuildAgentMultiplayerPayload(multiplayer),
             multiplayer_lobby = BuildAgentMultiplayerLobbyPayload(multiplayerLobby),
             map = BuildAgentMapPayload(map, run),
@@ -235,7 +245,10 @@ internal static partial class GameStateService
     private static object? BuildAgentCombatPayload(
         CombatState? combatState,
         CombatPayload? combat,
-        HashSet<string> glossaryTerms)
+        HashSet<string> glossaryTerms,
+        object[]? drawStacks,
+        object[]? discardStacks,
+        object[]? exhaustStacks)
     {
         if (combat == null)
         {
@@ -244,7 +257,6 @@ internal static partial class GameStateService
 
         var liveHand = GetLocalPlayer(combatState)?.PlayerCombatState?.Hand.Cards.ToList()
             ?? new List<CardModel>();
-        var playerCombatState = GetLocalPlayer(combatState)?.PlayerCombatState;
         // Null when switched off (combatMathEnabled) or unavailable; the keys stay, as null.
         var math = BuildCombatMath(combatState, combat, liveHand);
 
@@ -318,9 +330,9 @@ internal static partial class GameStateService
                     card.index >= 0 && card.index < liveHand.Count ? liveHand[card.index] : null,
                     glossaryTerms,
                     math != null && math.VsByHandIndex.TryGetValue(card.index, out var vs) ? vs : null)).ToArray(),
-            draw = BuildAgentCardStacks(PileCards(playerCombatState?.DrawPile), glossaryTerms),
-            discard = BuildAgentCardStacks(PileCards(playerCombatState?.DiscardPile), glossaryTerms),
-            exhaust = BuildAgentCardStacks(PileCards(playerCombatState?.ExhaustPile), glossaryTerms),
+            draw = drawStacks ?? Array.Empty<object>(),
+            discard = discardStacks ?? Array.Empty<object>(),
+            exhaust = exhaustStacks ?? Array.Empty<object>(),
             enemies = combat.enemies.Select(enemy => new
             {
                 i = enemy.index,
@@ -350,11 +362,13 @@ internal static partial class GameStateService
     }
 
     private static object? BuildAgentRunPayload(
-        CombatState? combatState,
         RunState? runState,
         RunPayload? run,
         string screen,
-        HashSet<string> glossaryTerms)
+        HashSet<string> glossaryTerms,
+        object[]? drawStacks,
+        object[]? discardStacks,
+        object[]? exhaustStacks)
     {
         if (run == null)
         {
@@ -363,7 +377,6 @@ internal static partial class GameStateService
 
         var player = GetLocalPlayer(runState);
         var deckCards = player?.Deck.Cards.ToArray() ?? Array.Empty<CardModel>();
-        var combatPlayer = GetLocalPlayer(combatState)?.PlayerCombatState;
 
         foreach (var effect in run.ascension_effects)
         {
@@ -388,9 +401,11 @@ internal static partial class GameStateService
             gold = run.gold,
             max_energy = run.max_energy,
             base_orb_slots = run.base_orb_slots,
-            deck = deckCards.Length > 0
-                ? BuildAgentCardStacks(deckCards, glossaryTerms)
-                : BuildAgentCardStacks(run.deck, glossaryTerms),
+            deck = run.deck.Length > 0 && run.deck.Length == deckCards.Length
+                ? BuildAgentCardStacks(run.deck, deckCards, glossaryTerms)
+                : deckCards.Length > 0
+                    ? BuildAgentCardStacks(deckCards, glossaryTerms)
+                    : BuildAgentCardStacks(run.deck, glossaryTerms),
             // The deck's shape, only where a card is being chosen (see GameStateService.Strategy.cs).
             deck_stats = BuildAgentDeckStats(screen, deckCards, run.deck),
             relics = run.relics
@@ -428,9 +443,9 @@ internal static partial class GameStateService
             }).ToArray(),
             piles = new
             {
-                draw = BuildAgentCardStacks(PileCards(combatPlayer?.DrawPile), glossaryTerms),
-                discard = BuildAgentCardStacks(PileCards(combatPlayer?.DiscardPile), glossaryTerms),
-                exhaust = BuildAgentCardStacks(PileCards(combatPlayer?.ExhaustPile), glossaryTerms)
+                draw = drawStacks ?? Array.Empty<object>(),
+                discard = discardStacks ?? Array.Empty<object>(),
+                exhaust = exhaustStacks ?? Array.Empty<object>()
             }
         };
     }
@@ -913,6 +928,32 @@ internal static partial class GameStateService
         var descriptors = cards
             .Select(card => BuildAgentCardDescriptor(card, glossaryTerms))
             .ToArray();
+
+        return BuildAgentCardStacks(descriptors);
+    }
+
+    private static object[] BuildAgentCardStacks(DeckCardPayload[] cards, CardModel[] liveCards, HashSet<string> glossaryTerms)
+    {
+        var descriptors = new AgentCardDescriptor[cards.Length];
+        for (var i = 0; i < cards.Length; i++)
+        {
+            var card = cards[i];
+            var rulesText = GetPreferredCardRulesText(card.rules_text, card.resolved_rules_text);
+            var mods = GetCardModifierTags(liveCards[i]);
+            var keywords = GetGlossaryMatches(rulesText, mods);
+            CollectGlossaryTerms(glossaryTerms, rulesText, mods);
+            descriptors[i] = new AgentCardDescriptor(
+                card.name,
+                card.upgraded,
+                card.energy_cost,
+                card.star_cost,
+                card.costs_x,
+                card.star_costs_x,
+                rulesText,
+                keywords,
+                mods,
+                card.card_id);
+        }
 
         return BuildAgentCardStacks(descriptors);
     }

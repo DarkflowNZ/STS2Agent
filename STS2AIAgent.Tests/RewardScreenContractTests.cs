@@ -19,7 +19,7 @@ internal static class RewardScreenContractTests
         var rewardScreenIndex = resolveBody.IndexOf(
             "if(currentScreenisNCardRewardSelectionScreen)", StringComparison.Ordinal);
         var visibleGridIndex = resolveBody.IndexOf(
-            "GetVisibleGridCardHolders(rootNode).Count>0", StringComparison.Ordinal);
+            "HasVisibleGridCardHolder(rootNode)", StringComparison.Ordinal);
         Assert.True(
             rewardScreenIndex >= 0,
             "The reward-card overlay must have an explicit screen-resolution branch ahead of the visible grid.");

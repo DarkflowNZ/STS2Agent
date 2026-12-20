@@ -1019,8 +1019,8 @@ internal static partial class GameStateService
         }
 
         if (currentScreen is Node rootNode &&
-            currentScreen is not NChooseABundleSelectionScreen &&
-            GetVisibleGridCardHolders(rootNode).Count > 0)
+            currentScreen is not (NChooseABundleSelectionScreen or NMainMenu or NCharacterSelectScreen or NGameOverScreen or NMapScreen or NTimelineScreen or NUnlockScreen) &&
+            HasVisibleGridCardHolder(rootNode))
         {
             return "CARD_SELECTION";
         }
@@ -1157,6 +1157,15 @@ internal static partial class GameStateService
             .OrderBy(node => node.GlobalPosition.Y)
             .ThenBy(node => node.GlobalPosition.X)
             .ToArray();
+    }
+
+    private static bool HasVisibleGridCardHolder(Node node)
+    {
+        if (!GodotObject.IsInstanceValid(node)) return false;
+        if (node is NGridCardHolder holder && holder.IsVisibleInTree() && holder.CardModel != null) return true;
+        foreach (Node child in node.GetChildren())
+            if (HasVisibleGridCardHolder(child)) return true;
+        return false;
     }
 
     // Shared with the raw /state builders (the combat payload, the turn-end button read, the
@@ -1312,17 +1321,10 @@ internal static partial class GameStateService
         return value.ToString() ?? string.Empty;
     }
 
-    private static string NormalizeCardRulesText(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return string.Empty;
-        }
-
-        var normalized = Regex.Replace(value, @"\[(?:/?[^\]]+)\]", string.Empty);
-        normalized = Regex.Replace(normalized, @"\s+", " ");
-        return normalized.Trim();
-    }
+    private static readonly Regex CardMarkupRegex = new(@"\[(?:/?[^\]]+)\]", RegexOptions.Compiled);
+    private static readonly Regex CardWhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
+    private static string NormalizeCardRulesText(string value) =>
+        string.IsNullOrWhiteSpace(value) ? string.Empty : CardWhitespaceRegex.Replace(CardMarkupRegex.Replace(value, string.Empty), " ").Trim();
 
     private static object? TryGetMemberValue(object instance, string memberName)
     {
@@ -1347,16 +1349,8 @@ internal static partial class GameStateService
 
     private static string? GetModelIdEntry(AbstractModel? model)
     {
-        if (model == null)
-        {
-            return null;
-        }
-
-        var value = SafeReadString(() =>
-        {
-            var id = model.GetType().GetProperty("Id")?.GetValue(model);
-            return id?.GetType().GetProperty("Entry")?.GetValue(id)?.ToString();
-        });
+        if (model == null) return null;
+        var value = SafeReadString(() => model.Id?.Entry);
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 

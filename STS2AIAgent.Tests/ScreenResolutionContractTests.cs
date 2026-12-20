@@ -202,7 +202,7 @@ internal static class ScreenResolutionContractTests
         var containerIndex = resolveBody.IndexOf(containerGuard, StringComparison.Ordinal);
         var combatIndex = resolveBody.IndexOf("FindActiveCombatRoom(currentScreen)", StringComparison.Ordinal);
         var visibleGridIndex = resolveBody.IndexOf(
-            "GetVisibleGridCardHolders(rootNode).Count>0", StringComparison.Ordinal);
+            "HasVisibleGridCardHolder(rootNode)", StringComparison.Ordinal);
 
         Assert.True(containerIndex >= 0, "ResolveNonModalScreen must name the page the container shows.");
         Assert.True(combatIndex >= 0, "The combat branch must remain covered by this contract.");

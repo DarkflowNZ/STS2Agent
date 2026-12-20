@@ -198,7 +198,7 @@ internal static partial class GameActionService
                     });
                 }
 
-                if (GameStateService.TryCloseOpenFtue())
+                if (GameStateService.TryCloseOpenFtue() && GodotObject.IsInstanceValid(endTurnButton))
                 {
                     await CommitEndTurnButtonAsync(endTurnButton, me);
                 }
@@ -220,6 +220,11 @@ internal static partial class GameActionService
     private static async Task CommitEndTurnButtonAsync(NEndTurnButton endTurnButton, Player me)
     {
         _ = me;
+        if (!GodotObject.IsInstanceValid(endTurnButton))
+        {
+            return;
+        }
+
         if (CombatManager.Instance.IsPaused)
         {
             CombatManager.Instance.Unpause();
@@ -227,6 +232,11 @@ internal static partial class GameActionService
 
         endTurnButton.DebugPress();
         await WaitForEndTurnLongPressAsync(endTurnButton);
+        if (!GodotObject.IsInstanceValid(endTurnButton))
+        {
+            return;
+        }
+
         endTurnButton.CallReleaseLogic();
         endTurnButton.DebugRelease();
 
@@ -260,6 +270,11 @@ internal static partial class GameActionService
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Max(0.05, duration + 0.1));
         while (DateTime.UtcNow < deadline && NGame.Instance != null)
         {
+            if (!GodotObject.IsInstanceValid(endTurnButton) || !CombatManager.Instance.IsInProgress)
+            {
+                return;
+            }
+
             await GameThread.WaitForNextFrameAsync();
         }
     }

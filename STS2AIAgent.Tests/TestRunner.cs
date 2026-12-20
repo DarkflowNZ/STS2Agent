@@ -1192,6 +1192,7 @@ internal static class TestRunner
         yield return ("Phase4Ux.StaticPrefixAndDwellLoop", Phase4ExperienceUxTests.PlayerPreferencesInjectIntoStaticPrefixAndSpectatorDwellIsBounded);
         yield return ("Phase4Ux.SpectatorDwellIntercept", Phase4ExperienceUxTests.SpectatorDwellInterceptCancelsBeforeDispatch);
         yield return ("Phase4Ux.TurnPlanTailAutoEndTurn", Phase4ExperienceUxTests.TurnPlanTailAutoEndsTurnOnlyWhenSafeAndNoMovesLeft);
+        yield return ("CombatMath.BitmaskTenCardStress", () => Task.Run(CombatMathPolicyTests.BitmaskSearch_TenCardStressAndTieBreaking));
         foreach (var test in TextToolCallParserTests.All())
         {
             yield return test;

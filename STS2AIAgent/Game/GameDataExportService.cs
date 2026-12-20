@@ -15,12 +15,28 @@ internal static class GameDataExportService
     private static readonly Regex CardMarkupRegex = new(@"\[(?:/?[^\]]+)\]", RegexOptions.Compiled);
     private static readonly Regex CardWhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
     private static readonly Action<CardModel>? UpgradeDetachedCard = ReflectedMemberResolver.ResolveCardUpgrader<CardModel>();
+    private static readonly Dictionary<(string Language, string Collection), object> ExportCache = new();
+    private static string? _cachedLanguage;
 
     internal static bool HasCardUpgrader => UpgradeDetachedCard != null;
 
     public static object ExportCollection(string collection)
     {
-        return collection.Trim().ToLowerInvariant() switch
+        var normalized = collection.Trim().ToLowerInvariant();
+        var language = LocManager.Instance?.Language ?? "default";
+        if (!string.Equals(_cachedLanguage, language, StringComparison.Ordinal))
+        {
+            ExportCache.Clear();
+            _cachedLanguage = language;
+        }
+
+        var key = (language, normalized);
+        if (ExportCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var exported = normalized switch
         {
             "cards" => ExportCards(),
             "relics" => ExportRelics(),
@@ -31,6 +47,8 @@ internal static class GameDataExportService
             "characters" => ExportCharacters(),
             _ => throw new KeyNotFoundException($"Unknown data collection: {collection}")
         };
+        ExportCache[key] = exported;
+        return exported;
     }
 
     private static object ExportCards()
@@ -108,6 +126,16 @@ internal static class GameDataExportService
 
     private static object ExportEvents()
     {
+        var eventActs = new Dictionary<EventModel, string>();
+        foreach (var act in ModelDb.Acts)
+        {
+            var actTitle = ResolveText(act.Title) ?? "Shared";
+            foreach (var candidate in act.AllEvents)
+            {
+                eventActs.TryAdd(candidate, actTitle);
+            }
+        }
+
         return ModelDb.AllEvents
             .OrderBy(eventModel => eventModel.Id.Entry, StringComparer.Ordinal)
             .Select(eventModel => new
@@ -115,7 +143,7 @@ internal static class GameDataExportService
                 id = eventModel.Id.Entry,
                 name = ResolveText(eventModel.Title),
                 type = eventModel is AncientEventModel ? "Ancient" : "Event",
-                act = ResolveEventAct(eventModel),
+                act = eventActs.GetValueOrDefault(eventModel, "Shared"),
                 description = ResolveText(eventModel.InitialDescription),
                 options = BuildEventOptions(eventModel)
             })
@@ -163,13 +191,25 @@ internal static class GameDataExportService
 
     private static object ExportMonsters()
     {
+        var monsterRoomTypes = new Dictionary<MonsterModel, RoomType>();
+        foreach (var encounter in ModelDb.AllEncounters)
+        {
+            foreach (var candidate in encounter.AllPossibleMonsters)
+            {
+                if (!monsterRoomTypes.TryGetValue(candidate, out var existing) || encounter.RoomType > existing)
+                {
+                    monsterRoomTypes[candidate] = encounter.RoomType;
+                }
+            }
+        }
+
         return ModelDb.Monsters
             .OrderBy(monster => monster.Id.Entry, StringComparer.Ordinal)
             .Select(monster => new
             {
                 id = monster.Id.Entry,
                 name = ResolveText(monster.Title),
-                type = ResolveMonsterType(monster),
+                type = FormatMonsterRoomType(monsterRoomTypes.GetValueOrDefault(monster)),
                 min_hp = monster.MinInitialHp,
                 max_hp = monster.MaxInitialHp,
                 moves = BuildMonsterMoves(monster),
@@ -189,28 +229,13 @@ internal static class GameDataExportService
         return card.Pool.Title.ToLowerInvariant();
     }
 
-    private static string ResolveEventAct(EventModel eventModel)
+    private static string FormatMonsterRoomType(RoomType roomType) => roomType switch
     {
-        var act = ModelDb.Acts.FirstOrDefault(candidate => candidate.AllEvents.Contains(eventModel));
-        return act == null ? "Shared" : ResolveText(act.Title) ?? "Shared";
-    }
-
-    private static string ResolveMonsterType(MonsterModel monster)
-    {
-        var roomType = ModelDb.AllEncounters
-            .Where(encounter => encounter.AllPossibleMonsters.Contains(monster))
-            .Select(encounter => encounter.RoomType)
-            .OrderByDescending(value => value)
-            .FirstOrDefault();
-
-        return roomType switch
-        {
-            RoomType.Boss => "Boss",
-            RoomType.Elite => "Elite",
-            RoomType.Monster => "Normal",
-            _ => "Unknown"
-        };
-    }
+        RoomType.Boss => "Boss",
+        RoomType.Elite => "Elite",
+        RoomType.Monster => "Normal",
+        _ => "Unknown"
+    };
 
     private static object[] BuildMonsterMoves(MonsterModel monster)
     {
@@ -450,7 +475,9 @@ internal static class GameDataExportService
 
         try
         {
-            card.UpdateDynamicVarPreview(CardPreviewMode.Normal, card.CurrentTarget, card.DynamicVars);
+            // Clone DynamicVars so canonical ModelDb.AllCards templates are never mutated.
+            var previewSet = card.DynamicVars.Clone(card);
+            card.UpdateDynamicVarPreview(CardPreviewMode.Normal, card.CurrentTarget, previewSet);
             var pileType = card.Pile?.Type ?? PileType.None;
             var resolved = card.GetDescriptionForPile(pileType, card.CurrentTarget);
             if (!string.IsNullOrWhiteSpace(resolved))

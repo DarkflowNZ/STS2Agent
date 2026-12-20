@@ -293,6 +293,8 @@ internal static class GameThread
         return InvokeAsync(WaitForNextFrameCoreAsync);
     }
 
+    private static Task? _pendingFrameWait;
+
     private static async Task WaitForNextFrameCoreAsync()
     {
         var game = NGame.Instance;
@@ -309,10 +311,26 @@ internal static class GameThread
             return;
         }
 
-        // Occluded/background windows may never emit ProcessFrame. Bound the wait so
-        // action timeouts can still fire.
-        var frame = AwaitProcessFrame(game, tree);
+        // Occluded/background windows may never emit ProcessFrame. Coalesce frame waits
+        // onto one live signal connection so 50ms timeouts cannot leak connections.
+        if (_pendingFrameWait == null || _pendingFrameWait.IsCompleted)
+        {
+            var pending = AwaitProcessFrame(game, tree);
+            _ = pending.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            _pendingFrameWait = pending;
+        }
+
+        var frame = _pendingFrameWait;
         var completed = await Task.WhenAny(frame, Task.Delay(50));
+        if (frame.IsCompleted && ReferenceEquals(_pendingFrameWait, frame))
+        {
+            _pendingFrameWait = null;
+        }
+
         if (completed != frame)
         {
             return;

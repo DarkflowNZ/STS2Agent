@@ -158,6 +158,33 @@ internal static class CombatMathPolicy
     public static IReadOnlyList<KillOption> KillOptions(CombatMathInput input)
     {
         var candidates = Candidates(input);
+        var count = candidates.Count;
+        var availableEnergy = Math.Max(0, input.Energy);
+        var availableStars = Math.Max(0, input.Stars);
+        var availableArrows = Math.Max(0, input.AvailableArrows);
+        var totalMasks = 1 << count;
+
+        var indices = new int[count];
+        var cids = new uint?[count];
+        var energyCosts = new int[count];
+        var costsX = new bool[count];
+        var starCosts = new int[count];
+        var starCostsX = new bool[count];
+        var arrowCosts = new int[count];
+        for (var i = 0; i < count; i++)
+        {
+            var card = candidates[i];
+            indices[i] = card.Index;
+            cids[i] = card.Cid;
+            costsX[i] = card.CostsX;
+            energyCosts[i] = card.CostsX ? 0 : card.EnergyCost.GetValueOrDefault();
+            starCostsX[i] = card.StarCostsX;
+            starCosts[i] = card.StarCost > 0 ? card.StarCost : 0;
+            arrowCosts[i] = card.ArrowCost > 0 ? card.ArrowCost : 0;
+        }
+
+        var blockableDmg = new int[count];
+        var unblockableDmg = new int[count];
         var options = new List<KillOption>();
         foreach (var enemy in input.Enemies)
         {
@@ -172,24 +199,78 @@ internal static class CombatMathPolicy
                 continue;
             }
 
-            int[]? best = null;
+            for (var i = 0; i < count; i++)
+            {
+                var blockable = 0;
+                var unblockable = 0;
+                foreach (var vs in candidates[i].Vs)
+                {
+                    if (vs.EnemyIndex != enemy.Index)
+                    {
+                        continue;
+                    }
+
+                    if (vs.IgnoresBlock)
+                    {
+                        unblockable += Math.Max(0, vs.Damage);
+                    }
+                    else
+                    {
+                        blockable += Math.Max(0, vs.Damage);
+                    }
+                }
+
+                blockableDmg[i] = blockable;
+                unblockableDmg[i] = unblockable;
+            }
+
+            var enemyBlock = Math.Max(0, enemy.Block);
+            var bestMask = 0;
+            var bestCount = 0;
             var bestEnergy = 0;
             var bestStars = 0;
             var bestArrows = 0;
             var bestDamage = 0;
             var bestReach = 0;
-            foreach (var (subset, energy, stars, arrows) in AffordableSubsets(candidates, input))
+            for (var mask = 1; mask < totalMasks; mask++)
             {
-                var damage = HpDamage(subset, enemy);
-                bestReach = Math.Max(bestReach, damage);
+                if (!TryComputeMaskCost(
+                    mask, count, energyCosts, costsX, starCosts, starCostsX, arrowCosts,
+                    availableEnergy, availableStars, availableArrows, input.CanPayExcessEnergyWithStars,
+                    out var cardCount, out var energy, out var stars, out var arrows))
+                {
+                    continue;
+                }
+
+                var blockable = 0;
+                var unblockable = 0;
+                for (var bit = 0; bit < count; bit++)
+                {
+                    if ((mask & (1 << bit)) != 0)
+                    {
+                        blockable += blockableDmg[bit];
+                        unblockable += unblockableDmg[bit];
+                    }
+                }
+
+                var damage = Math.Max(0, blockable - enemyBlock) + unblockable;
+                if (damage > bestReach)
+                {
+                    bestReach = damage;
+                }
+
                 if (damage < enemy.Hp)
                 {
                     continue;
                 }
 
-                if (best == null || IsBetterKill(subset, energy, stars, arrows, damage, best, bestEnergy, bestStars, bestArrows, bestDamage))
+                if (bestMask == 0 || IsBetterKillMask(
+                    mask, cardCount, energy, stars, arrows, damage,
+                    bestMask, bestCount, bestEnergy, bestStars, bestArrows, bestDamage,
+                    indices, count))
                 {
-                    best = subset.Select(card => card.Index).ToArray();
+                    bestMask = mask;
+                    bestCount = cardCount;
                     bestEnergy = energy;
                     bestStars = stars;
                     bestArrows = arrows;
@@ -197,17 +278,18 @@ internal static class CombatMathPolicy
                 }
             }
 
-            if (best == null)
+            if (bestMask == 0)
             {
                 options.Add(new KillOption(enemy.Index, false, Array.Empty<int>(), Array.Empty<uint?>(), 0, bestReach, 0));
                 continue;
             }
 
+            MaterializeMask(bestMask, bestCount, count, indices, cids, out var bestIndices, out var bestCids);
             options.Add(new KillOption(
                 enemy.Index,
                 true,
-                best,
-                best.Select(index => candidates.First(card => card.Index == index).Cid).ToArray(),
+                bestIndices,
+                bestCids,
                 bestEnergy,
                 bestDamage,
                 bestDamage - enemy.Hp,
@@ -221,24 +303,71 @@ internal static class CombatMathPolicy
     public static BlockPlan MaxBlock(CombatMathInput input)
     {
         var candidates = Candidates(input).Where(card => card.Block > 0).ToList();
-        int[] best = Array.Empty<int>();
+        var count = candidates.Count;
+        var availableEnergy = Math.Max(0, input.Energy);
+        var availableStars = Math.Max(0, input.Stars);
+        var availableArrows = Math.Max(0, input.AvailableArrows);
+        var totalMasks = 1 << count;
+
+        var indices = new int[count];
+        var cids = new uint?[count];
+        var blocks = new int[count];
+        var energyCosts = new int[count];
+        var costsX = new bool[count];
+        var starCosts = new int[count];
+        var starCostsX = new bool[count];
+        var arrowCosts = new int[count];
+        for (var i = 0; i < count; i++)
+        {
+            var card = candidates[i];
+            indices[i] = card.Index;
+            cids[i] = card.Cid;
+            blocks[i] = card.Block;
+            costsX[i] = card.CostsX;
+            energyCosts[i] = card.CostsX ? 0 : card.EnergyCost.GetValueOrDefault();
+            starCostsX[i] = card.StarCostsX;
+            starCosts[i] = card.StarCost > 0 ? card.StarCost : 0;
+            arrowCosts[i] = card.ArrowCost > 0 ? card.ArrowCost : 0;
+        }
+
+        var bestMask = 0;
+        var bestCount = 0;
         var bestBlock = 0;
         var bestEnergy = 0;
         var bestStars = 0;
         var bestArrows = 0;
-        foreach (var (subset, energy, stars, arrows) in AffordableSubsets(candidates, input))
+        for (var mask = 1; mask < totalMasks; mask++)
         {
-            var block = subset.Sum(card => card.Block);
+            if (!TryComputeMaskCost(
+                mask, count, energyCosts, costsX, starCosts, starCostsX, arrowCosts,
+                availableEnergy, availableStars, availableArrows, input.CanPayExcessEnergyWithStars,
+                out var cardCount, out var energy, out var stars, out var arrows))
+            {
+                continue;
+            }
+
+            var block = 0;
+            for (var bit = 0; bit < count; bit++)
+            {
+                if ((mask & (1 << bit)) != 0)
+                {
+                    block += blocks[bit];
+                }
+            }
+
             if (block == 0)
             {
                 continue;
             }
 
-            var indices = subset.Select(card => card.Index).ToArray();
             if (block > bestBlock
-                || (block == bestBlock && IsCheaperPlan(indices, energy, stars, arrows, best, bestEnergy, bestStars, bestArrows)))
+                || (block == bestBlock && IsCheaperMask(
+                    mask, cardCount, energy, stars, arrows,
+                    bestMask, bestCount, bestEnergy, bestStars, bestArrows,
+                    indices, count)))
             {
-                best = indices;
+                bestMask = mask;
+                bestCount = cardCount;
                 bestBlock = block;
                 bestEnergy = energy;
                 bestStars = stars;
@@ -246,13 +375,13 @@ internal static class CombatMathPolicy
             }
         }
 
-        return new BlockPlan(
-            bestBlock,
-            bestBlock == 0 ? 0 : bestEnergy,
-            best,
-            best.Select(index => candidates.First(card => card.Index == index).Cid).ToArray(),
-            bestBlock == 0 ? 0 : bestStars,
-            bestBlock == 0 ? 0 : bestArrows);
+        if (bestMask == 0)
+        {
+            return new BlockPlan(0, 0, Array.Empty<int>(), Array.Empty<uint?>(), 0, 0);
+        }
+
+        MaterializeMask(bestMask, bestCount, count, indices, cids, out var bestIndices, out var bestCids);
+        return new BlockPlan(bestBlock, bestEnergy, bestIndices, bestCids, bestStars, bestArrows);
     }
 
     private static List<CardMath> Candidates(CombatMathInput input) => input.Hand
@@ -260,176 +389,181 @@ internal static class CombatMathPolicy
         .Take(MaxCardsSearched)
         .ToList();
 
-    private static int CostOf(CardMath card, int energy) => card.CostsX ? Math.Max(0, energy) : card.EnergyCost.GetValueOrDefault();
-
-    /// <summary>
-    /// Every non-empty subset payable by current energy, Regent stars and Fool arrows, with what it spends.
-    /// </summary>
-    private static IEnumerable<(List<CardMath> Subset, int Energy, int Stars, int Arrows)> AffordableSubsets(
-        List<CardMath> candidates,
-        CombatMathInput input)
+    private static bool TryComputeMaskCost(
+        int mask,
+        int count,
+        int[] energyCosts,
+        bool[] costsX,
+        int[] starCosts,
+        bool[] starCostsX,
+        int[] arrowCosts,
+        int availableEnergy,
+        int availableStars,
+        int availableArrows,
+        bool canPayExcessEnergyWithStars,
+        out int cardCount,
+        out int totalEnergy,
+        out int totalStars,
+        out int arrowCost)
     {
-        var availableEnergy = Math.Max(0, input.Energy);
-        var availableStars = Math.Max(0, input.Stars);
-        var availableArrows = Math.Max(0, input.AvailableArrows);
-        var count = candidates.Count;
-        for (var mask = 1; mask < 1 << count; mask++)
+        cardCount = 0;
+        var energyCost = 0;
+        var xEnergyCards = 0;
+        var starCost = 0;
+        var xStarCards = 0;
+        arrowCost = 0;
+        totalEnergy = 0;
+        totalStars = 0;
+
+        for (var bit = 0; bit < count; bit++)
         {
-            var subset = new List<CardMath>();
-            var energyCost = 0;
-            var xEnergyCards = 0;
-            var starCost = 0;
-            var xStarCards = 0;
-            var arrowCost = 0;
-            for (var bit = 0; bit < count; bit++)
-            {
-                if ((mask & (1 << bit)) == 0)
-                {
-                    continue;
-                }
-
-                var card = candidates[bit];
-                subset.Add(card);
-                if (card.CostsX)
-                {
-                    xEnergyCards++;
-                }
-                else
-                {
-                    energyCost += CostOf(card, availableEnergy);
-                }
-
-                if (card.StarCostsX)
-                {
-                    xStarCards++;
-                }
-                else if (card.StarCost > 0)
-                {
-                    starCost += card.StarCost;
-                }
-
-                if (card.ArrowCost > 0)
-                {
-                    arrowCost += card.ArrowCost;
-                }
-            }
-
-            // An X card eats all of its resource: at most one, and only beside cards that cost 0 of it.
-            if (xEnergyCards > 1 || (xEnergyCards == 1 && energyCost > 0))
+            if ((mask & (1 << bit)) == 0)
             {
                 continue;
             }
 
-            if (xStarCards > 1 || (xStarCards == 1 && starCost > 0))
+            cardCount++;
+            if (costsX[bit])
             {
-                continue;
+                xEnergyCards++;
+            }
+            else
+            {
+                energyCost += energyCosts[bit];
             }
 
-            if (arrowCost > 0 && arrowCost > availableArrows)
+            if (starCostsX[bit])
             {
-                continue;
+                xStarCards++;
+            }
+            else
+            {
+                starCost += starCosts[bit];
             }
 
-            var totalEnergy = xEnergyCards == 1 ? availableEnergy : energyCost;
-            var excessEnergyStars = 0;
-            if (totalEnergy > availableEnergy)
-            {
-                if (!input.CanPayExcessEnergyWithStars || xEnergyCards > 0)
-                {
-                    continue;
-                }
-
-                excessEnergyStars = (totalEnergy - availableEnergy) * 2;
-                totalEnergy = availableEnergy;
-            }
-
-            if (xStarCards == 1 && excessEnergyStars > 0)
-            {
-                continue;
-            }
-
-            var totalStars = xStarCards == 1 ? availableStars : starCost + excessEnergyStars;
-            if (totalStars > availableStars)
-            {
-                continue;
-            }
-
-            yield return (subset, totalEnergy, totalStars, arrowCost);
-        }
-    }
-
-    /// <summary>HP damage of a set of cards on one enemy: its block soaks once, across the whole set.</summary>
-    private static int HpDamage(List<CardMath> subset, EnemyMath enemy)
-    {
-        var blockable = 0;
-        var unblockable = 0;
-        foreach (var card in subset)
-        {
-            foreach (var vs in card.Vs)
-            {
-                if (vs.EnemyIndex != enemy.Index)
-                {
-                    continue;
-                }
-
-                if (vs.IgnoresBlock)
-                {
-                    unblockable += Math.Max(0, vs.Damage);
-                }
-                else
-                {
-                    blockable += Math.Max(0, vs.Damage);
-                }
-            }
+            arrowCost += arrowCosts[bit];
         }
 
-        return Math.Max(0, blockable - Math.Max(0, enemy.Block)) + unblockable;
+        // An X card eats all of its resource: at most one, and only beside cards that cost 0 of it.
+        if (xEnergyCards > 1 || (xEnergyCards == 1 && energyCost > 0))
+        {
+            return false;
+        }
+
+        if (xStarCards > 1 || (xStarCards == 1 && starCost > 0))
+        {
+            return false;
+        }
+
+        if (arrowCost > 0 && arrowCost > availableArrows)
+        {
+            return false;
+        }
+
+        totalEnergy = xEnergyCards == 1 ? availableEnergy : energyCost;
+        var excessEnergyStars = 0;
+        if (totalEnergy > availableEnergy)
+        {
+            if (!canPayExcessEnergyWithStars || xEnergyCards > 0)
+            {
+                return false;
+            }
+
+            excessEnergyStars = (totalEnergy - availableEnergy) * 2;
+            totalEnergy = availableEnergy;
+        }
+
+        if (xStarCards == 1 && excessEnergyStars > 0)
+        {
+            return false;
+        }
+
+        totalStars = xStarCards == 1 ? availableStars : starCost + excessEnergyStars;
+        return totalStars <= availableStars;
     }
 
-    private static bool IsCheaperPlan(
-        int[] indices,
+    private static bool IsCheaperMask(
+        int mask,
+        int cardCount,
         int energy,
         int stars,
         int arrows,
-        int[] best,
+        int bestMask,
+        int bestCount,
         int bestEnergy,
         int bestStars,
-        int bestArrows)
+        int bestArrows,
+        int[] indices,
+        int count)
     {
         if (energy != bestEnergy) return energy < bestEnergy;
         if (stars != bestStars) return stars < bestStars;
         if (arrows != bestArrows) return arrows < bestArrows;
-        if (indices.Length != best.Length) return indices.Length < best.Length;
-        return Compare(indices, best) < 0;
+        if (cardCount != bestCount) return cardCount < bestCount;
+        return CompareMasks(mask, bestMask, indices, count) < 0;
     }
 
-    private static bool IsBetterKill(
-        List<CardMath> subset,
+    private static bool IsBetterKillMask(
+        int mask,
+        int cardCount,
         int energy,
         int stars,
         int arrows,
         int damage,
-        int[] best,
+        int bestMask,
+        int bestCount,
         int bestEnergy,
         int bestStars,
         int bestArrows,
-        int bestDamage)
+        int bestDamage,
+        int[] indices,
+        int count)
     {
         if (energy != bestEnergy) return energy < bestEnergy;
         if (stars != bestStars) return stars < bestStars;
         if (arrows != bestArrows) return arrows < bestArrows;
-        if (subset.Count != best.Length) return subset.Count < best.Length;
+        if (cardCount != bestCount) return cardCount < bestCount;
         if (damage != bestDamage) return damage < bestDamage;
-        return Compare(subset.Select(card => card.Index).ToArray(), best) < 0;
+        return CompareMasks(mask, bestMask, indices, count) < 0;
     }
 
-    private static int Compare(int[] left, int[] right)
+    private static int CompareMasks(int leftMask, int rightMask, int[] indices, int count)
     {
-        for (var i = 0; i < Math.Min(left.Length, right.Length); i++)
+        var leftBit = 0;
+        var rightBit = 0;
+        while (true)
         {
-            if (left[i] != right[i]) return left[i].CompareTo(right[i]);
-        }
+            while (leftBit < count && (leftMask & (1 << leftBit)) == 0) leftBit++;
+            while (rightBit < count && (rightMask & (1 << rightBit)) == 0) rightBit++;
+            if (leftBit >= count || rightBit >= count)
+            {
+                if (leftBit >= count && rightBit >= count) return 0;
+                return leftBit >= count ? -1 : 1;
+            }
 
-        return left.Length.CompareTo(right.Length);
+            if (indices[leftBit] != indices[rightBit])
+            {
+                return indices[leftBit].CompareTo(indices[rightBit]);
+            }
+
+            leftBit++;
+            rightBit++;
+        }
+    }
+
+    private static void MaterializeMask(int mask, int cardCount, int count, int[] indices, uint?[] cids, out int[] resultIndices, out uint?[] resultCids)
+    {
+        resultIndices = new int[cardCount];
+        resultCids = new uint?[cardCount];
+        var pos = 0;
+        for (var bit = 0; bit < count; bit++)
+        {
+            if ((mask & (1 << bit)) != 0)
+            {
+                resultIndices[pos] = indices[bit];
+                resultCids[pos] = cids[bit];
+                pos++;
+            }
+        }
     }
 }

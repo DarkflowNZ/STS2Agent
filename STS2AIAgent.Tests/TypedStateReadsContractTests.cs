@@ -78,8 +78,7 @@ internal static class TypedStateReadsContractTests
         foreach (var pile in new[] { "DrawPile", "DiscardPile", "ExhaustPile" })
         {
             Assert.True(
-                state.Contains($"PileCards(playerCombatState?.{pile})", StringComparison.Ordinal) &&
-                state.Contains($"PileCards(combatPlayer?.{pile})", StringComparison.Ordinal),
+                state.Contains($"PileCards(playerCombatState?.{pile})", StringComparison.Ordinal),
                 $"agent_view piles must read PlayerCombatState.{pile} directly.");
         }
 

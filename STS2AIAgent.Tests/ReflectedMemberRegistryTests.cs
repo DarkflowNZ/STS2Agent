@@ -58,10 +58,6 @@ internal static class ReflectedMemberRegistryTests
             // may be either -- or neither, in which case the caller falls back to ToString().
             ["GetRawText"] = "public LocString/LocTable API called on values of several types, with a ToString() fallback",
             ["GetFormattedText"] = "public LocString API called on values of several types, with a ToString() fallback",
-            // The public Id.Entry pair every game model carries, read off card, power and relic models
-            // alike inside SafeReadString, which answers null rather than throwing.
-            ["Id"] = "public model Id read across model types inside SafeReadString",
-            ["Entry"] = "public ModelId.Entry read across model types inside SafeReadString",
             // The metadata name of a C# indexer, used to write a command-line table whose generic type
             // varies. It belongs to .NET, not to the game.
             ["Item"] = "the C# indexer's metadata name, on a table whose generic type varies",

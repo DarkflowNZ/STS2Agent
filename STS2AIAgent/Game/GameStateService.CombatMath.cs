@@ -115,11 +115,9 @@ internal static partial class GameStateService
         {
             var enemies = combatState.Enemies.ToList();
             var me = GetLocalPlayer(combatState);
-            // The full combat payload covers HP, intents, hittability, targeting, costs and dynamic
-            // values. Frame + combat identity also prevent reuse across fights or hidden hook changes.
-            var key = Godot.Engine.GetProcessFrames() + "|"
-                + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(combatState) + "|"
-                + System.Text.Json.JsonSerializer.Serialize(combat);
+            // Lightweight deterministic fingerprint over combat identity and all state inputs that
+            // affect preview math (avoids per-build JsonSerializer.Serialize and frame-counter churn).
+            var key = BuildCombatMathKey(combatState, combat);
             if (key == _combatMathKey && _combatMathFrame != null)
             {
                 return _combatMathFrame;
@@ -139,6 +137,81 @@ internal static partial class GameStateService
             }
 
             return null;
+        }
+    }
+
+    private static string BuildCombatMathKey(CombatState combatState, CombatPayload combat)
+    {
+        var sb = new System.Text.StringBuilder(512);
+        sb.Append(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(combatState)).Append('|')
+            .Append(combatState.RoundNumber).Append('|')
+            .Append(combat.end_turn_will_kill_player ? '1' : '0').Append('|');
+
+        var p = combat.player;
+        sb.Append(p.current_hp).Append(',').Append(p.max_hp).Append(',').Append(p.block).Append(',')
+            .Append(p.energy).Append(',').Append(p.stars).Append(',').Append(p.focus).Append(',')
+            .Append(p.cards_played_this_turn).Append(',').Append(p.attacks_played_this_turn).Append(',')
+            .Append(p.skills_played_this_turn).Append(',').Append(p.pet_missing ? '1' : '0').Append('|');
+        AppendPowersKey(sb, p.powers);
+        sb.Append('|');
+        foreach (var orb in p.orbs)
+        {
+            sb.Append(orb.slot_index).Append(':').Append(orb.orb_id).Append(':')
+                .Append(orb.passive_value).Append(':').Append(orb.evoke_value).Append(':')
+                .Append(orb.is_front ? '1' : '0').Append(';');
+        }
+        sb.Append('|');
+        foreach (var arrow in p.arrows)
+        {
+            sb.Append(arrow.index).Append(':').Append(arrow.available ? '1' : '0').Append(':')
+                .Append(arrow.status).Append(';');
+        }
+        sb.Append('|').Append(p.melody.melodies_this_turn).Append(',').Append(p.melody.melody_cards_this_turn).Append("#H:");
+        foreach (var card in combat.hand)
+        {
+            sb.Append(card.index).Append(':').Append(card.combat_card_id).Append(':').Append(card.card_id).Append(':')
+                .Append(card.energy_cost).Append(':').Append(card.star_cost).Append(':')
+                .Append(card.costs_x ? '1' : '0').Append(card.star_costs_x ? '1' : '0')
+                .Append(card.playable ? '1' : '0').Append(card.upgraded ? '1' : '0')
+                .Append(card.requires_target ? '1' : '0').Append(':').Append(card.target_type).Append(':');
+            foreach (var target in card.valid_target_indices)
+            {
+                sb.Append(target).Append('.');
+            }
+            sb.Append(':');
+            foreach (var dv in card.dynamic_values)
+            {
+                sb.Append(dv.name).Append('=').Append(dv.base_value).Append('/')
+                    .Append(dv.current_value).Append('/').Append(dv.enchanted_value).Append(',');
+            }
+            sb.Append(';');
+        }
+        sb.Append("#E:");
+        foreach (var enemy in combat.enemies)
+        {
+            sb.Append(enemy.index).Append(':').Append(enemy.enemy_id).Append(':')
+                .Append(enemy.current_hp).Append('/').Append(enemy.block).Append(':')
+                .Append(enemy.is_alive ? '1' : '0').Append(enemy.is_hittable ? '1' : '0').Append(':')
+                .Append(enemy.move_id).Append(':');
+            foreach (var intent in enemy.intents)
+            {
+                sb.Append(intent.index).Append('=').Append(intent.intent_type).Append('/')
+                    .Append(intent.damage).Append('x').Append(intent.hits).Append('/')
+                    .Append(intent.total_damage).Append(',');
+            }
+            sb.Append(':');
+            AppendPowersKey(sb, enemy.powers);
+            sb.Append(';');
+        }
+        return sb.ToString();
+    }
+
+    private static void AppendPowersKey(System.Text.StringBuilder sb, CombatPowerPayload[] powers)
+    {
+        foreach (var power in powers)
+        {
+            sb.Append(power.power_id).Append('=').Append(power.amount).Append('/')
+                .Append(power.display_amount).Append(power.is_debuff ? 'D' : 'B').Append(',');
         }
     }
 

@@ -249,4 +249,57 @@ internal static class CombatMathPolicyTests
         Assert.Equal(6, safe.HpAfter);
         Assert.False(safe.Lethal);
     }
+
+    public static void BitmaskSearch_TenCardStressAndTieBreaking()
+    {
+        // 10 playable cards (1,023 non-empty subsets) exercising exact energy/star/arrow caps,
+        // unblockable damage, block soaking once, and lexicographic tie-breaking by hand index.
+        var enemy = new EnemyMath(0, Hp: 18, Block: 4, Alive: true, Hittable: true, Intents: new[] { new IntentMath(12, 1, null) });
+        var hand = new[]
+        {
+            new CardMath(0, 1000, 2, false, true, 0, new[] { new CardVsEnemy(0, 10, false) }),
+            new CardMath(1, 1001, 2, false, true, 0, new[] { new CardVsEnemy(0, 10, false) }),
+            new CardMath(2, 1002, 1, false, true, 5, new[] { new CardVsEnemy(0, 6, false) }),
+            new CardMath(3, 1003, 1, false, true, 5, new[] { new CardVsEnemy(0, 6, false) }),
+            new CardMath(4, 1004, 1, false, true, 7, Array.Empty<CardVsEnemy>()),
+            new CardMath(5, 1005, 1, false, true, 7, Array.Empty<CardVsEnemy>()),
+            new CardMath(6, 1006, 1, false, true, 0, new[] { new CardVsEnemy(0, 12, true) }, StarCost: 1),
+            new CardMath(7, 1007, 1, false, true, 0, new[] { new CardVsEnemy(0, 12, true) }, StarCost: 1),
+            new CardMath(8, 1008, 0, false, true, 4, new[] { new CardVsEnemy(0, 6, true) }, ArrowCost: 1),
+            new CardMath(9, 1009, 0, false, true, 4, new[] { new CardVsEnemy(0, 6, true) }, ArrowCost: 1),
+        };
+        var input = new CombatMathInput(40, 0, Energy: 3, 0, new[] { enemy }, hand, Stars: 1, AvailableArrows: 1);
+
+        var kill = CombatMathPolicy.KillOptions(input)[0];
+        Assert.True(kill.Killable);
+        // Cheapest kill: 1 energy + 1 star + 1 arrow -> card 6 (12 unblockable) + card 8 (6 unblockable) = 18.
+        // Card 6+8 ties 6+9, 7+8, 7+9 on energy/stars/arrows/card count/damage; lexicographically smallest indices [6, 8] wins.
+        Assert.Equal(1, kill.Energy);
+        Assert.Equal(1, kill.Stars);
+        Assert.Equal(1, kill.Arrows);
+        Assert.Equal(18, kill.Damage);
+        Assert.Equal(0, kill.Overkill);
+        Assert.Equal(2, kill.CardIndices.Count);
+        Assert.Equal(6, kill.CardIndices[0]);
+        Assert.Equal(8, kill.CardIndices[1]);
+        Assert.Equal((uint?)1006, kill.CardCids[0]);
+        Assert.Equal((uint?)1008, kill.CardCids[1]);
+
+        var maxBlock = CombatMathPolicy.MaxBlock(input);
+        // Max block for 3 energy + 1 arrow: card 4 (7, 1e) + card 5 (7, 1e) + card 2 (5, 1e) + card 8 (4, 0e, 1 arrow) = 23.
+        // Ties on block/energy/stars/arrows/count with [2,4,5,9], [3,4,5,8], [3,4,5,9]; smallest indices [2, 4, 5, 8] wins.
+        Assert.Equal(23, maxBlock.Block);
+        Assert.Equal(3, maxBlock.Energy);
+        Assert.Equal(0, maxBlock.Stars);
+        Assert.Equal(1, maxBlock.Arrows);
+        Assert.Equal(4, maxBlock.CardIndices.Count);
+        Assert.Equal(2, maxBlock.CardIndices[0]);
+        Assert.Equal(4, maxBlock.CardIndices[1]);
+        Assert.Equal(5, maxBlock.CardIndices[2]);
+        Assert.Equal(8, maxBlock.CardIndices[3]);
+        Assert.Equal((uint?)1002, maxBlock.CardCids[0]);
+        Assert.Equal((uint?)1004, maxBlock.CardCids[1]);
+        Assert.Equal((uint?)1005, maxBlock.CardCids[2]);
+        Assert.Equal((uint?)1008, maxBlock.CardCids[3]);
+    }
 }

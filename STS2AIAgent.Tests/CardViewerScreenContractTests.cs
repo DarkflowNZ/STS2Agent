@@ -23,7 +23,7 @@ internal static class CardViewerScreenContractTests
         var libraryIndex = resolveBody.IndexOf("if(currentScreenisNCardLibrary)", StringComparison.Ordinal);
         var pileIndex = resolveBody.IndexOf("if(currentScreenisNCardPileScreen)", StringComparison.Ordinal);
         var visibleGridIndex = resolveBody.IndexOf(
-            "GetVisibleGridCardHolders(rootNode).Count>0", StringComparison.Ordinal);
+            "HasVisibleGridCardHolder(rootNode)", StringComparison.Ordinal);
 
         Assert.True(libraryIndex >= 0, "NCardLibrary must have its own screen-resolution branch before the visible grid.");
         Assert.True(pileIndex >= 0, "NCardPileScreen must have its own screen-resolution branch before the visible grid.");
