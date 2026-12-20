@@ -840,6 +840,7 @@ internal static class TestRunner
         yield return ("LocalSocket.ChunkSizeIsCapped", () => Task.Run(LocalSocketTransportTests.ChunkSizeIsCapped));
         yield return ("LocalSocket.StrictFraming", () => Task.Run(LocalSocketTransportTests.StrictFramingRejectsInjectionClTeDuplicateClAndMalformedUri));
         yield return ("LocalSocket.SlowlorisAndTrailerCap", LocalSocketTransportTests.SlowlorisAndTrailerCapAreRefused);
+        yield return ("LocalSocket.OversizedHeaderRefused", () => Task.Run(LocalSocketTransportTests.OversizedHeaderIsRefused));
         yield return ("ProactiveChat.DefaultsOff", () => Task.Run(ProactiveChatPolicyTests.DefaultsStayOff));
         yield return ("ProactiveChat.UnknownToneFallsBack", () => Task.Run(ProactiveChatPolicyTests.UnknownToneFallsBackToDefault));
         yield return ("ProactiveChat.ShapeRepair", () => Task.Run(ProactiveChatPolicyTests.ShapeRepairKeepsOptInOffAndFixesTone));
@@ -993,6 +994,7 @@ internal static class TestRunner
         yield return ("Parity.McpSurfaceKeepsHealthCheck", () => Task.Run(HealthCheckParityTests.McpSurfaceStillDocumentsHealthCheck));
         yield return ("SourceCoverage.ModSourcesParse", () => Task.Run(SourceCoverageTests.EveryModSourceParsesWithoutSyntaxErrors));
         yield return ("SourceCoverage.UncompiledWhitelist", () => Task.Run(SourceCoverageTests.UncompiledSourcesMatchTheDeclaredWhitelist));
+        yield return ("SourceCoverage.NoOrphanedTestMethods", () => Task.Run(SourceCoverageTests.EveryPublicStaticTestMethodIsRegistered));
         yield return ("SurfacedAction.SelectionConfirmSameSource", () => Task.Run(SurfacedActionParityTests.SelectionCanConfirmComesFromTheExecutorProbe));
         yield return ("SurfacedAction.ModalConfirmSameSource", () => Task.Run(SurfacedActionParityTests.ModalCanConfirmComesFromTheExecutorProbe));
         yield return ("SurfacedAction.ResolveRewardsIndexOptional", () => Task.Run(SurfacedActionParityTests.ResolveRewardsDescriptorDoesNotRequireAnIndex));

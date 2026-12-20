@@ -338,7 +338,10 @@ def _http_chat_completion(
         with request.urlopen(req, timeout=timeout_seconds) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except error.HTTPError as exc:
-        detail = _redact(exc.read().decode("utf-8", errors="replace")[:300], api_key)
+        try:
+            detail = _redact(exc.read().decode("utf-8", errors="replace")[:300], api_key)
+        finally:
+            exc.close()
         raise RuntimeError(f"HTTP {exc.code} from {safe_url}: {detail}") from None
     except Exception as exc:
         raise RuntimeError(_redact(f"Request to {safe_url} failed: {exc}", api_key)) from None

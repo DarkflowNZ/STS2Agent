@@ -421,7 +421,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(raw)
         except urllib.error.HTTPError as err:
-            raw = err.read() or b"{}"
+            try:
+                raw = err.read() or b"{}"
+            finally:
+                err.close()
             try:
                 parsed = json.loads(raw.decode("utf-8"))
                 tokens = parse_usage(parsed)

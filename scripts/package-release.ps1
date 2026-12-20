@@ -192,9 +192,12 @@ Write-Host "[package-release] Checking release directory artifact..."
 Invoke-ArtifactCheck -ArtifactPath $releaseDir
 $gate = Join-Path $ProjectRoot "scripts/test-release-compatibility.ps1"
 $compatibilityReport = "$releaseDir-compatibility.json"
-$compatibility = & $gate -ArtifactDirectory $modOutputDir -MinimumGameRoot $MinimumGameRoot `
-    -TargetGameRoot $TargetGameRoot -TargetGameVersion $TargetGameVersion -ReportPath $compatibilityReport |
-    ConvertFrom-Json
+$compatibilityOutput = & $gate -ArtifactDirectory $modOutputDir -MinimumGameRoot $MinimumGameRoot `
+    -TargetGameRoot $TargetGameRoot -TargetGameVersion $TargetGameVersion -ReportPath $compatibilityReport
+if ($LASTEXITCODE -ne 0) {
+    throw "Release compatibility gate failed with exit code $LASTEXITCODE."
+}
+$compatibility = $compatibilityOutput | ConvertFrom-Json
 Write-BuildFingerprint `
     -RepositoryRoot $ProjectRoot `
     -ArtifactKind "github-release-directory" `

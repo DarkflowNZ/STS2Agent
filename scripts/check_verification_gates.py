@@ -134,11 +134,12 @@ GAME_STATE_PATH = "STS2AIAgent/Game/GameStateService.cs"
 # when the builders were split. They read the whole family instead.
 AGENT_VIEW_PATH = "STS2AIAgent/Game/GameStateService.AgentView.cs"
 PAYLOADS_PATH = "STS2AIAgent/Game/GameStateService.Payloads.cs"
+COMBAT_POWER_PAYLOAD_PATH = "STS2AIAgent/Game/CombatPowerPayload.cs"
 GAME_STATE_CLASS_GLOB = "GameStateService*.cs"
 # The leading @ is C#'s escape for a keyword used as an identifier -- `public EventPayload? @event`
 # serializes as "event". Missing it would read as "the docs list a field the code does not have".
 CSHARP_PAYLOAD_PROPERTY = re.compile(
-    r"^\s*public\s+[^\s].*?\s@?([a-z][a-z0-9_]*)\s*\{\s*get;\s*init;", re.MULTILINE
+    r"^\s*public\s+[^\s].*?\s@?([a-z][a-z0-9_]*)\s*\{\s*get;\s*(?:init|set);", re.MULTILINE
 )
 DOC_FIELD_ROW = re.compile(r"^\|\s*\`([a-z][a-z0-9_]*)\`\s*\|", re.MULTILINE)
 COMBAT_PAYLOAD_TABLES = (
@@ -759,11 +760,18 @@ def check_state_payload_coverage(repo_root: Path, api_doc: str) -> list[str]:
     missing when 91 fields -- whole screens, including character select, the multiplayer lobby and
     game over -- shipped with no mention anywhere a client could read.
     """
-    game_state = read_text(repo_root, PAYLOADS_PATH)
-    records = sorted(set(STATE_PAYLOAD_RECORD.findall(game_state)))
+    payload_sources = [
+        (PAYLOADS_PATH, read_text(repo_root, PAYLOADS_PATH)),
+        (COMBAT_POWER_PAYLOAD_PATH, read_text(repo_root, COMBAT_POWER_PAYLOAD_PATH)),
+    ]
+    record_sources: list[tuple[str, str, str]] = []
+    for rel_path, source_text in payload_sources:
+        for record in sorted(set(STATE_PAYLOAD_RECORD.findall(source_text))):
+            record_sources.append((record, rel_path, source_text))
+    records = sorted({record for record, _, _ in record_sources})
     if len(records) < MIN_STATE_PAYLOAD_RECORDS:
         raise GateError(
-            f"{PAYLOADS_PATH} yielded {len(records)} payload records, below the "
+            f"{PAYLOADS_PATH} (+ {COMBAT_POWER_PAYLOAD_PATH}) yielded {len(records)} payload records, below the "
             f"{MIN_STATE_PAYLOAD_RECORDS} expected. The extraction in check_verification_gates.py "
             "no longer matches the file; fix it before trusting this gate."
         )
@@ -779,8 +787,8 @@ def check_state_payload_coverage(repo_root: Path, api_doc: str) -> list[str]:
 
     undocumented: list[str] = []
     checked = 0
-    for record in records:
-        body = slice_class_body(game_state, f"internal sealed class {record}", PAYLOADS_PATH)
+    for record, rel_path, source_text in record_sources:
+        body = slice_class_body(source_text, f"internal sealed class {record}", rel_path)
         fields = sorted(set(CSHARP_PAYLOAD_PROPERTY.findall(body)))
         if not fields:
             continue

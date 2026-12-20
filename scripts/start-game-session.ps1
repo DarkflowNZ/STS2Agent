@@ -499,13 +499,7 @@ try {
         }
         $argumentList += $extraArgs
 
-        $startParams = @{
-            FilePath = $ExePath
-            WorkingDirectory = $launchDir
-            PassThru = $true
-        }
         if ($argumentList.Count -gt 0) {
-            $startParams.ArgumentList = $argumentList
             Write-Host "[start-game-session] arguments: $($argumentList -join ' ')"
         }
 

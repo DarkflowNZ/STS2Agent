@@ -223,6 +223,135 @@ internal static class SourceCoverageTests
             + string.Join("\n  ", missing));
     }
 
+    public static void EveryPublicStaticTestMethodIsRegistered()
+    {
+        var testsDirectory = Path.Combine(AgentSourceFixture.Root, "STS2AIAgent.Tests");
+        var testFiles = Directory
+            .EnumerateFiles(testsDirectory, "*Tests.cs", SearchOption.TopDirectoryOnly)
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToList();
+        Assert.NotEmpty(testFiles);
+
+        var allTestCsFiles = Directory
+            .EnumerateFiles(testsDirectory, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                        && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var excludedNames = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Main",
+            "RunAll",
+            "Register",
+        };
+
+        var declarations = new List<(string ClassName, string MethodName, string FilePath)>();
+        var parsedTrees = new List<(string Path, SyntaxNode Root)>();
+
+        foreach (var path in allTestCsFiles)
+        {
+            var root = CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path).GetRoot();
+            parsedTrees.Add((path, root));
+        }
+
+        foreach (var (path, root) in parsedTrees)
+        {
+            if (!testFiles.Contains(path, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            foreach (var classDecl in root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax>())
+            {
+                var className = classDecl.Identifier.ValueText;
+                if (!className.EndsWith("Tests", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                foreach (var method in classDecl.Members.OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>())
+                {
+                    if (!method.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PublicKeyword)
+                        || !method.Modifiers.Any(Microsoft.CodeAnalysis.CSharp.SyntaxKind.StaticKeyword))
+                    {
+                        continue;
+                    }
+
+                    if (method.ParameterList.Parameters.Count != 0)
+                    {
+                        continue;
+                    }
+
+                    var methodName = method.Identifier.ValueText;
+                    if (excludedNames.Contains(methodName))
+                    {
+                        continue;
+                    }
+
+                    var returnType = method.ReturnType.ToString();
+                    if (returnType is not ("void" or "Task" or "System.Threading.Tasks.Task"))
+                    {
+                        continue;
+                    }
+
+                    declarations.Add((className, methodName, path));
+                }
+            }
+        }
+
+        Assert.NotEmpty(declarations);
+
+        // Collect all identifier occurrences per file excluding each method's own declaration span
+        // so that a method referenced in TestRunner.cs or by another test helper counts as registered.
+        var fileIdentifiers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var (path, root) in parsedTrees)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax>())
+            {
+                names.Add(id.Identifier.ValueText);
+            }
+            fileIdentifiers[path] = names;
+        }
+
+        var orphans = new List<string>();
+        foreach (var (className, methodName, declaringPath) in declarations)
+        {
+            var referenced = false;
+            foreach (var (path, names) in fileIdentifiers)
+            {
+                if (string.Equals(path, declaringPath, StringComparison.Ordinal))
+                {
+                    // Only count intra-file references if the identifier appears in a reference node
+                    // (IdentifierNameSyntax already excludes the MethodDeclarationSyntax.Identifier token).
+                    if (names.Contains(methodName))
+                    {
+                        referenced = true;
+                        break;
+                    }
+                    continue;
+                }
+
+                if (names.Contains(methodName))
+                {
+                    referenced = true;
+                    break;
+                }
+            }
+
+            if (!referenced)
+            {
+                orphans.Add($"{className}.{methodName} ({RepoRelative(declaringPath)})");
+            }
+        }
+
+        Assert.True(
+            orphans.Count == 0,
+            "Every public static parameterless void/Task method in *Tests.cs must be registered in TestRunner.cs "
+            + "or invoked by another test helper. Orphaned test method(s):\n  "
+            + string.Join("\n  ", orphans));
+    }
+
     /// <summary>Repo-relative paths of the sources the test project compiles, wildcards expanded.</summary>
     private static HashSet<string> CompiledSourcePaths()
     {

@@ -219,19 +219,23 @@ try {
     Assert-Case -Name "api-doc drift rejects phantom action" -Only "api-doc" -Expect "totally_made_up_action"
     Write-Utf8 $apiDoc $original
 
-    # 3. A lockfile below the security floor.
+    # 3. A lockfile below the security floor (with a matching manifest range so sync passes first).
     $uvLock = Join-Path $fixtureMcp "uv.lock"
+    $pyproject = Join-Path $fixtureMcp "pyproject.toml"
     $originalLock = Read-Utf8 $uvLock
+    $originalPyproject = Read-Utf8 $pyproject
     $mutated = $originalLock -replace '(?m)^(name = "fastmcp"\r?\nversion = ")[^"]+(")', '${1}3.1.0${2}'
     if ($mutated -eq $originalLock) { throw "fixture setup failed: could not rewrite the fastmcp version in uv.lock" }
+    $mutatedPyproject = $originalPyproject -replace 'fastmcp>=3\.2\.0,<4\.0\.0', 'fastmcp>=3.1.0,<4.0.0'
+    if ($mutatedPyproject -eq $originalPyproject) { throw "fixture setup failed: could not lower the fastmcp range in pyproject.toml" }
     Write-Utf8 $uvLock $mutated
+    Write-Utf8 $pyproject $mutatedPyproject
     Assert-Case -Name "lockfile gate rejects a version below the security floor" -Only "lockfile" -Expect "below the safe floor"
     Write-Utf8 $uvLock $originalLock
+    Write-Utf8 $pyproject $originalPyproject
 
     # 3b. A manifest that demands more than the lock resolves (the lock is stale, not unsafe).
-    $pyproject = Join-Path $fixtureMcp "pyproject.toml"
-    $originalPyproject = Read-Utf8 $pyproject
-    $mutated = $originalPyproject -replace 'fastmcp>=3\.1\.0,<4\.0\.0', 'fastmcp>=9.0.0,<10.0.0'
+    $mutated = $originalPyproject -replace 'fastmcp>=3\.2\.0,<4\.0\.0', 'fastmcp>=9.0.0,<10.0.0'
     if ($mutated -eq $originalPyproject) { throw "fixture setup failed: could not rewrite the fastmcp range in pyproject.toml" }
     Write-Utf8 $pyproject $mutated
     Assert-Case -Name "lockfile gate rejects a stale uv.lock against its manifest" -Only "lockfile" -Expect "uv.lock is out of sync"
