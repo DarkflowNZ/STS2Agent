@@ -70,6 +70,11 @@ internal static class PlaybookSectionsTests
         var @event = PlaybookSections.Strategy.Slice(Strategy, "EVENT");
         Assert.Contains("Event options: how to choose", @event);
         Assert.False(@event.Contains("Shop: what to buy", StringComparison.Ordinal));
+
+        var chest = PlaybookSections.Strategy.Slice(Strategy, "CHEST");
+        Assert.Contains("Treasure chests: which relic to pick", chest);
+        Assert.Contains("advisor.best_relic", chest);
+        Assert.False(chest.Contains("Card rewards: take or skip", StringComparison.Ordinal));
     }
 
     public static void FakeMerchantGetsTheShopGuidance()
@@ -82,7 +87,7 @@ internal static class PlaybookSectionsTests
     public static void ScreensWithoutAStrategicChoiceGetNothing()
     {
         Assert.Contains("Card rewards: take or skip", PlaybookSections.Strategy.Slice(Strategy, "REWARD"));
-        foreach (var screen in new[] { "CARD_SELECTION", "MODAL", "GAME_OVER", "UNLOCK", "CHEST", "MAIN_MENU" })
+        foreach (var screen in new[] { "CARD_SELECTION", "MODAL", "GAME_OVER", "UNLOCK", "MAIN_MENU" })
         {
             Assert.Equal(string.Empty, PlaybookSections.Strategy.Slice(Strategy, screen));
         }

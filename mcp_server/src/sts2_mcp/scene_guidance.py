@@ -55,6 +55,7 @@ SCREEN_HEADINGS: dict[str, list[str]] = {
     "REWARD": ["Card rewards: take or skip"],
     "SHOP": ["Shop: what to buy"],
     "FAKE_MERCHANT": ["Shop: what to buy"],
+    "CHEST": ["Treasure chests: which relic to pick"],
     "EVENT": ["Event options: how to choose"],
 }
 

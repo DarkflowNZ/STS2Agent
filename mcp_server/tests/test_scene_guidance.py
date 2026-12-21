@@ -76,6 +76,7 @@ class StrategySlicingTests(unittest.TestCase):
         self.assertIn("Rest site: heal or upgrade", strategy_for_screen(markdown, "REST"))
         self.assertIn("Shop: what to buy", strategy_for_screen(markdown, "SHOP"))
         self.assertIn("Event options: how to choose", strategy_for_screen(markdown, "EVENT"))
+        self.assertIn("Treasure chests: which relic to pick", strategy_for_screen(markdown, "CHEST"))
 
         rewards = strategy_for_screen(markdown, "REWARD")
         self.assertIn("Card rewards: take or skip", rewards)
@@ -91,7 +92,7 @@ class StrategySlicingTests(unittest.TestCase):
 
     def test_screens_without_a_strategic_choice_get_nothing(self) -> None:
         markdown = strategy_markdown()
-        for screen in ("CARD_SELECTION", "MODAL", "GAME_OVER", "CHEST", "MAIN_MENU"):
+        for screen in ("CARD_SELECTION", "MODAL", "GAME_OVER", "MAIN_MENU"):
             with self.subTest(screen=screen):
                 self.assertEqual("", strategy_for_screen(markdown, screen))
 

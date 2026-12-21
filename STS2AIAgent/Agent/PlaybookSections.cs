@@ -57,6 +57,7 @@ internal static class PlaybookSections
         ["REWARD"] = new[] { "Card rewards: take or skip" },
         ["SHOP"] = new[] { "Shop: what to buy" },
         ["FAKE_MERCHANT"] = new[] { "Shop: what to buy" },
+        ["CHEST"] = new[] { "Treasure chests: which relic to pick" },
         ["EVENT"] = new[] { "Event options: how to choose" }
     };
 

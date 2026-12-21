@@ -33,6 +33,7 @@ Read `rest.options[]`: `option_id` says what each entry does and `enabled` says 
 3. **`MEND`, `LIFT`, `COOK`, `DIG`, `HATCH`, `CLONE` and `RESTORE` are relic- or run-specific.** Take them when enabled and the heal is not urgent; their `description` states the effect, and an unused rest site is a wasted one.
 4. **A rest option that needs a target** (`requires_target` true) picks a player, not a card: use that option's `valid_target_indices` (also written into its `line`) to choose the teammate who needs it — the lowest `current_hp` relative to `max_hp` in `run.players[]` — and never pass an index from another array. `valid_target_player_ids` is not on the compact option.
 5. **Never leave a rest site unspent.** There is no benefit to `proceed` while an enabled option remains.
+6. **When `advisor` is present**, treat `advisor.recommended`, `rest_value` vs `upgrade_value`, `best_upgrade_id`, and `next_3_node_risk_pct` as a calibrated statistical prior rather than a hard command — live HP survival and deck needs still win.
 
 ## Shop: what to buy
 
@@ -45,10 +46,18 @@ Read `shop.cards[]`, `shop.relics[]`, `shop.potions[]` and `shop.remove`. **`aff
 5. **`on_sale` is a discount, not a reason.** A discounted card you would not otherwise take is still a card you did not want.
 6. **Buy to fill a deck gap.** Compare energy, draw, defense and setup reliability before adding another attack. Count copies from the grouped deck lines; an X-cost duplicate does not solve an energy bottleneck.
 7. **In Blitz shops**, read `shop.blitz`, `shop.choices_remaining` and `shop.blitz_entries[]`: Blitz entries consume choices rather than gold, so spend choices before leaving with `buy_blitz_entry`.
+8. **When `advisor` is present** (regular shops), treat `advisor.basket_ids`, `basket_cost`, `reserved_for_removal`, `removal.target`/`tier`, and `win_delta_pp` as a calibrated statistical prior rather than a hard command — live synergies and forced needs still win.
 
 ## Card rewards: take or skip
 
-Read the whole deck and count multiplicities, not the number of grouped lines. Compare every card with skipping: take it only when it improves the next fights, fills a missing role, or strengthens a coherent plan. When `advisor` is present on reward, shop, rest, event, or relic-choice screens, treat `win_delta_pp` (`> 0` favors taking, `< 0` favors skipping), `basket_ids`, and `recommended` as calibrated statistical priors rather than hard commands — live synergies and forced edge cases still win. More synergy is not automatically more value. Check actual Exhaust keywords in your deck before valuing Exhaust-payoff cards (e.g. Feel No Pain, Pact's End); cards like Bash do not Exhaust. A large deck can work, but redundant attacks can dilute setup and defense. Never force a fixed deck-size target. To skip offered cards, call `skip_reward_cards` when `reward.pending_card_choice = true`, then finish with `collect_rewards_and_proceed` once no unskipped card/choice row remains.
+Read the whole deck and count multiplicities, not the number of grouped lines. Compare every card with skipping: take it only when it improves the next fights, fills a missing role, or strengthens a coherent plan. When `advisor` is present, treat `advisor.verdict`, `best_card`, `best_win_delta_pp`, `skip_probability_pct`, and `offers[].win_delta_pp` (`> 0` favors taking, `< 0` favors skipping) as calibrated statistical priors rather than hard commands — live synergies and forced edge cases still win. More synergy is not automatically more value. Check actual Exhaust keywords in your deck before valuing Exhaust-payoff cards (e.g. Feel No Pain, Pact's End); cards like Bash do not Exhaust. A large deck can work, but redundant attacks can dilute setup and defense. Never force a fixed deck-size target. To skip offered cards, call `skip_reward_cards` when `reward.pending_card_choice = true`, then finish with `collect_rewards_and_proceed` once no unskipped card/choice row remains.
+
+## Treasure chests: which relic to pick
+
+Read `chest.relics[]` (`i`, `relic_id`, `line`). `chest.relics[].i` is the `choose_treasure_relic` argument.
+
+1. **Pick the relic that improves the current run and deck**, not rarity alone. Check unconditional value against the deck's actual synergies and upcoming act fights.
+2. **When `advisor` is present** (multi-relic chests), treat `advisor.best_relic` and `options[].win_delta_pp` / `lift_samples` as calibrated statistical priors rather than hard commands — live deck synergies still win.
 
 ## Event options: how to choose
 
@@ -60,6 +69,7 @@ Read `event.options[]` and skip every entry with `locked` true. `event.options[]
 4. **`none-detected` is not a promise.** It means the handler body showed no harmful command, not that the option is safe. When a risk grade is `?` or `unknown`, prefer an option whose cost is written down.
 5. **Leave when the remaining options all cost more than they give.** `proceed` / the finished-event entry is a legitimate answer; an unspent event is not a loss.
 6. **Use the returned fresh state after every branch.** Events mutate in place, and the options on the next page are not the options on this one.
+7. **When `advisor` is present**, treat `advisor.best_option_index` and per-option `lift_pp`, `samples`, `preferred`, and `note` as calibrated statistical priors rather than hard commands — never override `kill` / `lethal` checks or obvious live-state costs.
 
 ### Where the risk grades come from
 
