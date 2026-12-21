@@ -49,6 +49,9 @@ internal sealed record ExchangeRound(
     ExchangeUsage? usage,
     string? error);
 
+/// <summary>One executed step of a whole-turn plan recorded in the exchange log.</summary>
+internal sealed record ExchangePlanStep(string action, string? reason);
+
 /// <summary>Complete, redacted record of one agent turn (chat or play decision).</summary>
 internal sealed record ExchangeRecord(
     string turn_id,
@@ -62,7 +65,9 @@ internal sealed record ExchangeRecord(
     string? failure_kind,
     int total_requests,
     int? total_tokens,
-    IReadOnlyList<ExchangeRound> rounds);
+    IReadOnlyList<ExchangeRound> rounds,
+    IReadOnlyList<ExchangePlanStep>? plan_steps = null,
+    string? plan_stop_reason = null);
 
 /// <summary>
 /// Opt-in, best-effort recorder for full mod-to-model exchanges.
@@ -151,7 +156,9 @@ internal sealed class ExchangeLog
         string? failure_kind,
         int? total_requests,
         int? total_tokens,
-        IReadOnlyList<CompactExchangeRound> rounds);
+        IReadOnlyList<CompactExchangeRound> rounds,
+        IReadOnlyList<ExchangePlanStep>? plan_steps = null,
+        string? plan_stop_reason = null);
 
     private sealed class FileDedupState
     {
@@ -396,7 +403,9 @@ internal sealed class ExchangeLog
             entry.failure_kind,
             emittedTotalRequests,
             emittedTotalTokens,
-            rounds);
+            rounds,
+            entry.plan_steps is { Count: > 0 } ? entry.plan_steps : null,
+            string.IsNullOrWhiteSpace(entry.plan_stop_reason) ? null : entry.plan_stop_reason);
     }
 
     private static CompactExchangeUsage? CompactUsage(ExchangeUsage? usage)
@@ -628,7 +637,11 @@ internal sealed class ExchangeLog
         action_outcome = Redact(entry.action_outcome),
         error = Redact(entry.error),
         failure_kind = Redact(entry.failure_kind),
-        rounds = entry.rounds.Select(RedactRound).ToArray()
+        rounds = entry.rounds.Select(RedactRound).ToArray(),
+        plan_steps = entry.plan_steps?.Select(step => new ExchangePlanStep(
+            Redact(step.action) ?? "unknown",
+            Redact(step.reason))).ToArray(),
+        plan_stop_reason = Redact(entry.plan_stop_reason)
     };
 
     private static ExchangeRound RedactRound(ExchangeRound round) => round with

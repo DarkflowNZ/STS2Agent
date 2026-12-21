@@ -107,7 +107,9 @@ internal sealed partial class AgentLoop
             string? error,
             string? failureKind,
             int totalRequests,
-            int? totalTokens) =>
+            int? totalTokens,
+            IReadOnlyList<PlanStepReceipt>? planSteps = null,
+            string? planStopReason = null) =>
             new(
                 _turnId,
                 runId,
@@ -120,7 +122,11 @@ internal sealed partial class AgentLoop
                 failureKind,
                 totalRequests,
                 totalTokens,
-                _rounds.ToArray());
+                _rounds.ToArray(),
+                planSteps is { Count: > 0 }
+                    ? planSteps.Select(s => new ExchangePlanStep(s.Action, s.Reason)).ToArray()
+                    : null,
+                planStopReason);
     }
 
     private ExchangeTurnCapture CreateExchangeCapture(string source, string model) =>
@@ -171,7 +177,9 @@ internal sealed partial class AgentLoop
                 result.Error,
                 result.FailureKind,
                 result.RequestsSpent,
-                result.Usage?.TotalTokens));
+                result.Usage?.TotalTokens,
+                result.PlanSteps,
+                result.PlanStopReason));
         }
         catch (Exception)
         {

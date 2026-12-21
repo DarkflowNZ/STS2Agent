@@ -41,7 +41,7 @@ internal sealed partial class AgentLoop
         }
 
         var turnId = Guid.NewGuid().ToString("N")[..12];
-        var steps = new List<PlanStepReceipt> { new(first.Acted!, plan.First?.Reason ?? first.Reasoning, first.StateFingerprint) };
+        var steps = new List<PlanStepReceipt> { new(first.Acted!, plan.First?.Reason ?? first.ActionReason ?? first.Reasoning, first.StateFingerprint) };
         var lastAction = first.Acted;
         var lastResult = first.ActResultJson;
         var lastFingerprint = first.StateFingerprint;
@@ -49,10 +49,10 @@ internal sealed partial class AgentLoop
 
         AgentTurnResult Receipt(string stop) => new()
         {
-            AssistantText = first.AssistantText, Reasoning = first.Reasoning,
+            AssistantText = first.AssistantText, Reasoning = first.Reasoning, ActionReason = first.ActionReason,
             Acted = lastAction, ActResultJson = lastResult, StateFingerprint = lastFingerprint,
             ExecutedUnsettled = lastUnsettled, ToolRounds = first.ToolRounds, ReadToolRounds = first.ReadToolRounds,
-            StreamDemoted = first.StreamDemoted, Usage = first.Usage, RequestsSpent = first.RequestsSpent,
+            StreamDemoted = first.StreamDemoted, ToolSummaries = first.ToolSummaries, Usage = first.Usage, RequestsSpent = first.RequestsSpent,
             PlanSteps = steps, PlanStopReason = stop, TurnId = turnId, PlanSize = Math.Max(plan.Then.Count + 1, steps.Count)
         };
 

@@ -107,6 +107,13 @@ internal sealed class AgentTurnResult
 
     public string? Reasoning { get; init; }
 
+    /// <summary>
+    /// The concise one-sentence rationale supplied in the <c>act</c> tool arguments, when present.
+    /// Kept separate from <see cref="Reasoning"/> so recent decision memory stores what was chosen
+    /// rather than a truncated prefix of the model's raw thinking scratchpad.
+    /// </summary>
+    public string? ActionReason { get; init; }
+
     public string? Acted { get; init; }
 
     public string? ActResultJson { get; init; }

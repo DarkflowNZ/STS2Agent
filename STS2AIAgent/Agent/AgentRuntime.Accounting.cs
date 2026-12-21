@@ -77,7 +77,7 @@ internal sealed partial class AgentRuntime
                 RecordDecision(
                     result.Source ?? "agent_loop",
                     step.Action,
-                    index == 0 ? (step.Reason ?? result.Reasoning) : step.Reason,
+                    index == 0 ? (step.Reason ?? result.ActionReason ?? result.Reasoning) : step.Reason,
                     step.Fingerprint,
                     index == 0 ? result.RequestsSpent : 0,
                     index == 0 ? result.Usage?.TotalTokens : 0,
@@ -101,7 +101,7 @@ internal sealed partial class AgentRuntime
                 // A forced move made without any model names itself (Source = "autopilot").
                 result.Source ?? (result.Confidence != null ? "jev" : "agent_loop"),
                 result.Acted,
-                result.Reasoning,
+                result.ActionReason ?? result.Reasoning,
                 result.StateFingerprint,
                 result.RequestsSpent,
                 result.Usage?.TotalTokens,

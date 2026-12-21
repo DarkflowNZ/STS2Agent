@@ -261,4 +261,56 @@ internal static class ExchangeLogTests
         Assert.False(err.Contains('\n'));
         return Task.CompletedTask;
     }
+
+    public static Task ExchangeLog_RecordsPlanStepsAndStopReasonWhenPresent()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "sts2-exchange-plan-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var log = new ExchangeLog(tempDir, capacity: 10, maxFileBytes: 10 * 1024);
+            log.Record(new ExchangeRecord(
+                "turn_no_plan", "run_plan", "2026-12-21T00:00:00Z", "agent_loop", "gpt-test",
+                "play_card", "completed", null, null, 1, 10,
+                Array.Empty<ExchangeRound>()));
+            log.Record(new ExchangeRecord(
+                "turn_with_plan", "run_plan", "2026-12-21T00:00:01Z", "agent_loop", "gpt-test",
+                "end_turn", "completed", null, null, 1, 20,
+                Array.Empty<ExchangeRound>(),
+                new[]
+                {
+                    new ExchangePlanStep("play_card", "Gain block sk-secret-token-123456"),
+                    new ExchangePlanStep("end_turn", "No energy left")
+                },
+                "completed"));
+
+            var lines = File.ReadAllLines(log.FilePathFor("run_plan"));
+            Assert.Equal(2, lines.Length);
+
+            using (var doc0 = JsonDocument.Parse(lines[0]))
+            {
+                Assert.False(doc0.RootElement.TryGetProperty("plan_steps", out _));
+                Assert.False(doc0.RootElement.TryGetProperty("plan_stop_reason", out _));
+            }
+
+            using (var doc1 = JsonDocument.Parse(lines[1]))
+            {
+                Assert.Equal("completed", doc1.RootElement.GetProperty("plan_stop_reason").GetString());
+                var steps = doc1.RootElement.GetProperty("plan_steps");
+                Assert.Equal(2, steps.GetArrayLength());
+                Assert.Equal("play_card", steps[0].GetProperty("action").GetString());
+                Assert.False(steps[0].GetProperty("reason").GetString()!.Contains("sk-secret-token-123456", StringComparison.Ordinal));
+                Assert.Equal("end_turn", steps[1].GetProperty("action").GetString());
+                Assert.Equal("No energy left", steps[1].GetProperty("reason").GetString());
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
 }

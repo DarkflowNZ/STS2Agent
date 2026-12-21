@@ -1231,5 +1231,6 @@ internal static class TestRunner
         yield return ("ExchangeLog.RedactsPreservesNewlinesAndRotates", ExchangeLogTests.ExchangeLog_RedactsPreservesNewlinesAndRotates);
         yield return ("ExchangeLog.DeduplicatesStaticPromptsPrefixesToolsAndResetsOnRotate", ExchangeLogTests.ExchangeLog_DeduplicatesStaticPromptsPrefixesToolsAndResetsOnRotate);
         yield return ("ExchangeLog.FormatToolSummary", ExchangeLogTests.FormatToolSummary_FormatsOkAndRedactedError);
+        yield return ("ExchangeLog.RecordsPlanStepsAndStopReasonWhenPresent", ExchangeLogTests.ExchangeLog_RecordsPlanStepsAndStopReasonWhenPresent);
     }
 }

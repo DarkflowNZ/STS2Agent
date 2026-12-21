@@ -276,6 +276,7 @@ internal sealed partial class AgentLoop
     {
         string? lastText = null;
         string? lastReasoning = null;
+        string? lastActionReason = null;
         string? acted = null;
         string? actResult = null;
         string? lastActError = null;
@@ -303,18 +304,27 @@ internal sealed partial class AgentLoop
             // the provider's real reasoning_content is the thinking the player asked to see, and it
             // must survive the act that followed it.
             lastReasoning ??= reason;
+            lastActionReason ??= reason;
         }
 
+        AgentTurnResult BuildReceipt(string? error = null, bool reasoningExhausted = false, bool requiresConfiguration = false, string? failureKind = null) => new()
+        {
+            AssistantText = lastText, Reasoning = lastReasoning, ActionReason = lastActionReason, Acted = acted, ActResultJson = actResult, Error = error, StateFingerprint = actFingerprint,
+            FailureKind = error == null ? null : failureKind ?? (lastActError == null ? FailureKinds.Empty : IsMissingIndexError(lastActError) ? FailureKinds.Arguments : FailureKinds.Illegal),
+            ExecutedUnsettled = actUnsettled, ReasoningBudgetExhausted = reasoningExhausted, RequiresConfiguration = requiresConfiguration, ToolRounds = rounds, ReadToolRounds = readToolRounds,
+            StreamDemoted = streamDemoted, ToolSummaries = exchange.ToolSummaries, Usage = accumulatedUsage, RequestsSpent = requestsSpent
+        };
         AgentTurnResult Receipt(string? error = null, bool reasoningExhausted = false, bool requiresConfiguration = false, string? failureKind = null)
         {
-            var r = new AgentTurnResult {
-                AssistantText = lastText, Reasoning = lastReasoning, Acted = acted, ActResultJson = actResult, Error = error, StateFingerprint = actFingerprint,
-                FailureKind = error == null ? null : failureKind ?? (lastActError == null ? FailureKinds.Empty : IsMissingIndexError(lastActError) ? FailureKinds.Arguments : FailureKinds.Illegal),
-                ExecutedUnsettled = actUnsettled, ReasoningBudgetExhausted = reasoningExhausted, RequiresConfiguration = requiresConfiguration, ToolRounds = rounds, ReadToolRounds = readToolRounds,
-                StreamDemoted = streamDemoted, ToolSummaries = exchange.ToolSummaries, Usage = accumulatedUsage, RequestsSpent = requestsSpent
-            };
+            var r = BuildReceipt(error, reasoningExhausted, requiresConfiguration, failureKind);
             EmitExchange(exchange, TryReadRunId(planStateJson), r);
             return r;
+        }
+        async Task<AgentTurnResult> FinishWithPlanAsync(string argumentsJson)
+        {
+            var final = planStateJson == null ? BuildReceipt() : await ContinuePlanAsync(BuildReceipt(), argumentsJson, planStateJson, cancellationToken, checkState, reportPhase);
+            EmitExchange(exchange, TryReadRunId(planStateJson), final);
+            return final;
         }
 
         // The one place an act from the model -- a tool call or JSON in the reply text -- is executed.
@@ -332,6 +342,7 @@ internal sealed partial class AgentLoop
 
             // Real reasoning_content wins; the act-args reason is the fallback.
             lastReasoning ??= reason;
+            lastActionReason = reason ?? lastActionReason;
             acted = outcome.Action;
             actResult = outcome.ResultJson;
             actFingerprint = outcome.Fingerprint;
@@ -464,11 +475,7 @@ internal sealed partial class AgentLoop
                         var parsed = await RunActAsync(actJson);
                         exchange.RecordToolCall("act", actJson, parsed.ResultJson, parsed.Error != null, isAct: true);
                         exchange.FinishRound(completion, parsed.Error);
-                        if (parsed.Error == null && stopAfterAct)
-                        {
-                            return planStateJson == null ? Receipt()
-                                : await ContinuePlanAsync(Receipt(), actJson, planStateJson, cancellationToken, checkState, reportPhase);
-                        }
+                        if (parsed.Error == null && stopAfterAct) return await FinishWithPlanAsync(actJson);
 
                         messages.Add(LlmMessage.Assistant(completion.Content));
                         messages.Add(LlmMessage.User("Act result:\n" + parsed.ResultJson));
@@ -560,12 +567,7 @@ internal sealed partial class AgentLoop
                         var actOutcome = await RunActAsync(call.ArgumentsJson);
                         exchange.RecordToolCall(call.Name, call.ArgumentsJson, actOutcome.ResultJson, actOutcome.Error != null, isAct: true);
                         AppendToolResult(call, actOutcome.ResultJson);
-                        if (actOutcome.Error == null && stopAfterAct)
-                        {
-                            exchange.FinishRound(completion, null);
-                            return planStateJson == null ? Receipt()
-                                : await ContinuePlanAsync(Receipt(), call.ArgumentsJson, planStateJson, cancellationToken, checkState, reportPhase);
-                        }
+                        if (actOutcome.Error == null && stopAfterAct) { exchange.FinishRound(completion, null); return await FinishWithPlanAsync(call.ArgumentsJson); }
                         if (actOutcome.Error != null && channel == ActChannel.StreamedTools &&
                             IsMissingIndexError(actOutcome.Error) &&
                             LooksLikeTruncatedTargetAct(call.ArgumentsJson))

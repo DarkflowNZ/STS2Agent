@@ -117,7 +117,7 @@ internal sealed partial class AgentLoop
 
     private static AgentTurnResult WithJevReceipt(AgentTurnResult result, AgentTurnResult pending) => new()
     {
-        AssistantText = result.AssistantText, Reasoning = result.Reasoning, Acted = result.Acted,
+        AssistantText = result.AssistantText, Reasoning = result.Reasoning, ActionReason = result.ActionReason, Acted = result.Acted,
         ActResultJson = result.ActResultJson, Error = result.Error, WaitingForGame = result.WaitingForGame,
         ExecutedUnsettled = result.ExecutedUnsettled, ReasoningBudgetExhausted = result.ReasoningBudgetExhausted,
         StateFingerprint = result.StateFingerprint, WaitingForPlayer = result.WaitingForPlayer,
