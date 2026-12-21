@@ -522,17 +522,7 @@ internal static class GameDataExportService
         return value.ToString() ?? string.Empty;
     }
 
-    private static string NormalizeCardRulesText(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return string.Empty;
-        }
-
-        var normalized = CardMarkupRegex.Replace(value, string.Empty);
-        normalized = CardWhitespaceRegex.Replace(normalized, " ");
-        return normalized.Trim();
-    }
+    private static string NormalizeCardRulesText(string value) => CardRulesTextNormalizer.Normalize(value);
 
     /// <summary>The raw text of a localized string, or null when it is empty or cannot be read.</summary>
     /// <remarks>

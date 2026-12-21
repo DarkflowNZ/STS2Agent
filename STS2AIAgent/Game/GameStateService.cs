@@ -1321,10 +1321,7 @@ internal static partial class GameStateService
         return value.ToString() ?? string.Empty;
     }
 
-    private static readonly Regex CardMarkupRegex = new(@"\[(?:/?[^\]]+)\]", RegexOptions.Compiled);
-    private static readonly Regex CardWhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
-    private static string NormalizeCardRulesText(string value) =>
-        string.IsNullOrWhiteSpace(value) ? string.Empty : CardWhitespaceRegex.Replace(CardMarkupRegex.Replace(value, string.Empty), " ").Trim();
+    internal static string NormalizeCardRulesText(string value) => CardRulesTextNormalizer.Normalize(value);
 
     private static object? TryGetMemberValue(object instance, string memberName)
     {

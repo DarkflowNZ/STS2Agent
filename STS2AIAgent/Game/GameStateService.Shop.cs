@@ -139,6 +139,7 @@ internal static partial class GameStateService
     private static ShopCardPayload BuildShopCardPayload(MerchantCardEntry entry, int index, string category)
     {
         var card = entry.CreationResult?.Card;
+        var isStocked = entry.IsStocked && card != null;
         var resolvedRulesText = GetResolvedCardRulesText(card);
         var dynamicValues = BuildCardDynamicValuePayloads(card);
         return new ShopCardPayload
@@ -157,10 +158,10 @@ internal static partial class GameStateService
             rules_text = GetCardRulesText(card),
             resolved_rules_text = resolvedRulesText,
             dynamic_values = dynamicValues,
-            price = entry.IsStocked ? entry.Cost : 0,
+            price = isStocked ? entry.Cost : 0,
             on_sale = entry.IsOnSale,
-            is_stocked = entry.IsStocked,
-            enough_gold = entry.IsStocked && entry.EnoughGold
+            is_stocked = isStocked,
+            enough_gold = isStocked && entry.EnoughGold
         };
     }
 

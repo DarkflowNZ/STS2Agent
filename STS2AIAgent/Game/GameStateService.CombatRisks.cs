@@ -236,10 +236,32 @@ internal static partial class GameStateService
             });
         }
 
-        // Combined damage across enemy intents and end-of-turn/next-turn powers: block only absorbs
-        // blockable sources once, so non-lethal individual sources can still be lethal together.
-        var combinedTotal = incomingDamage + blockablePowerDamage + unblockablePowerDamage;
-        var combinedAfterBlock = Math.Max(0, incomingDamage + blockablePowerDamage - effectiveBlock) + unblockablePowerDamage;
+        var (handUnblockableDamage, handBlockableDamage) = ReadEndOfTurnHandSelfDamage(playerCreature);
+        if (handUnblockableDamage + handBlockableDamage > 0)
+        {
+            var handDamageAfterBlock = Math.Max(0, handBlockableDamage - effectiveBlock) + handUnblockableDamage;
+            if (handDamageAfterBlock >= player.current_hp)
+            {
+                risks.Add(new CombatLethalRiskPayload
+                {
+                    risk_id = "hand_self_damage_turn_end",
+                    source = "hand_cards",
+                    will_kill_player = true,
+                    reason = "Cards still in hand will deal lethal self-damage at the end of your turn.",
+                    incoming_damage = handUnblockableDamage + handBlockableDamage,
+                    damage_after_block = handDamageAfterBlock,
+                    player_hp = player.current_hp,
+                    player_block = effectiveBlock
+                });
+            }
+        }
+
+        // Combined damage across enemy intents, end-of-turn/next-turn powers, and in-hand turn-end
+        // self-damage cards: block only absorbs blockable sources once, so non-lethal individual
+        // sources can still be lethal together.
+        var combinedTotal = incomingDamage + blockablePowerDamage + unblockablePowerDamage + handBlockableDamage + handUnblockableDamage;
+        var combinedAfterBlock = Math.Max(0, incomingDamage + blockablePowerDamage + handBlockableDamage - effectiveBlock)
+            + unblockablePowerDamage + handUnblockableDamage;
         if (risks.Count == 0 && combinedTotal > 0 && combinedAfterBlock >= player.current_hp)
         {
             risks.Add(new CombatLethalRiskPayload
@@ -247,7 +269,7 @@ internal static partial class GameStateService
                 risk_id = "combined_damage",
                 source = "enemy_intents_and_player_powers",
                 will_kill_player = true,
-                reason = "Combined enemy intent, Constrict, Magic Bomb, and unblockable end-of-turn/next-turn power damage after current block (including Frost orb passive block) is at least current HP.",
+                reason = "Combined enemy intent, Constrict, Magic Bomb, in-hand turn-end card, and unblockable end-of-turn/next-turn power damage after current block (including Frost orb passive block) is at least current HP.",
                 incoming_damage = combinedTotal,
                 damage_after_block = combinedAfterBlock,
                 player_hp = player.current_hp,

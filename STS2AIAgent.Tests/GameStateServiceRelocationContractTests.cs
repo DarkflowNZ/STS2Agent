@@ -158,8 +158,8 @@ internal static class GameStateServiceRelocationContractTests
         // v0.113.0: AscensionHelper titles/descriptions take the run's GameMode (Blitz has its own ladder).
         ["BuildAscensionEffectPayloads"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "be1171537502db9de5fc2b6d1f55059163f0c3ee8c501762de22b62f54caefe4"),
         ["TryCoerceText"] = ("STS2AIAgent/Game/GameStateService.cs", "bcbd545c25921f20cf18e1887341635b364af4685b7c631290832b09e74cd08d"),
-        // WP-2 (O-06): uses pre-compiled CardMarkupRegex/CardWhitespaceRegex instances.
-        ["NormalizeCardRulesText"] = ("STS2AIAgent/Game/GameStateService.cs", "194911d85bb138b1feb10fa65717a77f33cc284980ceebc8544e241ad86a0c19"),
+        // Updated 2026-12-21: delegates to CardRulesTextNormalizer so Godot res:// icon paths become readable text.
+        ["NormalizeCardRulesText"] = ("STS2AIAgent/Game/GameStateService.cs", "e0bfc2b7286bcd956c6348045f1f5ce0da01f380ea18c5bcec47cf55cf23d487"),
         ["GetProceedButton"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "3677b9f438d88ed0cd3d9851593dd6bb406088d4bc58c450ae16af334349375d"),
         ["GetCardsViewBackButton"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "ea37a038aa53400f48b4134d9cdaffcb496f7bbffe32ad1cf687026bc3058553"),
         ["ResolveEnemyTarget"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "cc081fad7e89fd5ea752f7e9fbc0772614ad6cae2c0a59c810dea2d205a86897"),
@@ -182,8 +182,8 @@ internal static class GameStateServiceRelocationContractTests
         ["BuildAvailableActionNames"] = ("STS2AIAgent/Game/GameStateService.cs", "b95d51aabf1bee52abb8ee13f1c27e166135bd2a33ce927504160b6cff111863"),
         // Fool resources are read through the branch compatibility adapter (#257).
         ["BuildCombatPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "414e771ab00be51c5dca2af8db5e02f98cda199f8e7d2ef3c5b1a2de71d91a3a"),
-        // v0.20.1 / v0.115.0 audit: MagicBombPower is blockable (ValueProp.Unpowered) and only fires when Applier is alive; blockable rows report effectiveBlock.
-        ["BuildCombatLethalRiskPayloads"] = ("STS2AIAgent/Game/GameStateService.CombatRisks.cs", "fe0cadd6f31d7348cba741530888ad4c0f6704f1b0c4c7d204af7dd4e44ad3c9"),
+        // Updated 2026-12-21: includes in-hand turn-end self-damage cards (Beckon, BadLuck, Regret, Burn, Decay, Infection).
+        ["BuildCombatLethalRiskPayloads"] = ("STS2AIAgent/Game/GameStateService.CombatRisks.cs", "bb974f868a64fddb0619d5c8ef0c1c03ecef3af77fc151b2ae5e7ed678e375e1"),
         // v0.113.0: run payload gained game_mode/dominion_id/is_custom_game/is_rotating_character.
         ["BuildRunPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "8b31538683c7fdd1cfc1c33e8eae01185825796a863edd6a860170e9fb418ca5"),
         ["ResolveBossId"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "70aecade3371139e3fdb777685e7b1648c90ad859bc9d90a8de5592e1283949d"),
@@ -244,7 +244,8 @@ internal static class GameStateServiceRelocationContractTests
         ["GetPotionTargetIndexSpace"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "86faccbf9996fcf2bf11576bd3855533efe2b3e13a92abe658e49b2cf3d06a06"),
         ["GetCardTargetIndices"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "7195b047180d7c0e157357744404eac01315c0aee8081420cd75e4bd42b1d73c"),
         ["GetPotionTargetIndices"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "b287e273ee92973549d5959efa6013371a9be50bf33b567ff9e107e7834f3305"),
-        ["BuildShopCardPayload"] = ("STS2AIAgent/Game/GameStateService.Shop.cs", "6e96745b18c8b66daf49e965b79ac2080d4deb3c151d09e6bb68450569040c46"),
+        // Updated 2026-12-21: marks shop card entries with null CreationResult.Card as unstocked so sold slots never render as " [0 Energy] | 0g".
+        ["BuildShopCardPayload"] = ("STS2AIAgent/Game/GameStateService.Shop.cs", "6cc90cf6cd314e013ed43c463cb65ba01e7c0625b0079d4267e54737a28b0d99"),
         ["BuildShopRelicPayload"] = ("STS2AIAgent/Game/GameStateService.Shop.cs", "2ccdea27f9141aeb13ae80559bf3898432301e42147c8b21851a4e75c4df1800"),
         ["BuildShopPotionPayload"] = ("STS2AIAgent/Game/GameStateService.Shop.cs", "9b5701474ccd07ffa6ae609d0efc07f4e38c6fb19a9cf441122f1494db291ce7"),
         ["CanPurchaseShopPotion"] = ("STS2AIAgent/Game/GameStateService.Shop.cs", "aac9a1749118ecf0a5921b65b03bc0bced6c74de6ee7e3cbfea985c096e18846"),

@@ -301,6 +301,7 @@ one action runs at a time.
 - `STS2AIAgent/Game/GameStateService.Payloads.cs` — every payload record. A new state field goes here first, then into `docs/api.md`.
 - `STS2AIAgent/Game/CombatPowerPayload.cs` — combat-scoped payloads shared with offline serialization tests: `CombatPowerPayload` (`amount` is the native stack value, nullable `display_amount` preserves the native UI counter without inferring a remaining value) and `CombatArrowPayload` (the Fool's arrow slots, v0.113.0).
 - `STS2AIAgent/Game/StateBuildTiming.cs` — slow-build ring buffer (100 ms threshold), reported in `/health`.
+- `STS2AIAgent/Game/CardRulesTextNormalizer.cs` — pure helper that turns Godot sprite-font icon paths (`res://images/packed/sprite_fonts/*_energy_icon.png`, etc.) into readable text before stripping BBCode markup.
 - `STS2AIAgent/Game/GameDataExportService.cs` — `/data/{cards,relics,monsters,potions,events,powers,characters}`. Monster `damage_values`/`block_values` are always null (there are no static numbers; live damage is in `combat.enemies[].intents`), so projections omit them.
 - `STS2AIAgent/Game/CardUpgradePreviewPolicy.cs` — distinguishes a fully upgraded card (`null`) from a failed metadata preview (`status: unavailable`) without leaking exception details. The exporter upgrades a detached copy through the native signature supported by the loaded game.
 - `STS2AIAgent/Game/EventOptionLocalization.cs` — null-safe event option text formatting.

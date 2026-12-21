@@ -575,9 +575,9 @@ internal static partial class GameStateService
     }
 
     /// <summary>
-    /// Damage the player takes from their own powers between ending the turn and acting again: the
-    /// same three sources <c>BuildCombatLethalRiskPayloads</c> reads (Poison next turn, Constrict and
-    /// Magic Bomb at turn end), summed. Doom is not damage and reaches the threat through
+    /// Damage the player takes between ending the turn and acting again: player powers (Poison next
+    /// turn, Constrict and Magic Bomb at turn end) plus in-hand turn-end self-damage cards (Beckon,
+    /// Bad Luck, Regret, Burn, Decay, Infection). Doom is not damage and reaches the threat through
     /// <c>end_turn_will_kill_player</c>.
     /// </summary>
     private static (int Unblockable, int Blockable) ReadEndOfTurnSelfDamage(Creature playerCreature)
@@ -604,7 +604,68 @@ internal static partial class GameStateService
             }
         }
 
+        var (handUnblockable, handBlockable) = ReadEndOfTurnHandSelfDamage(playerCreature);
+        return (unblockable + handUnblockable, blockable + handBlockable);
+    }
+
+    private static (int Unblockable, int Blockable) ReadEndOfTurnHandSelfDamage(Creature playerCreature)
+    {
+        var hand = playerCreature.Player?.PlayerCombatState?.Hand.Cards;
+        if (hand == null || hand.Count == 0)
+        {
+            return (0, 0);
+        }
+
+        var unblockable = 0;
+        var blockable = 0;
+        foreach (var card in hand)
+        {
+            if (card == null)
+            {
+                continue;
+            }
+
+            switch (card.GetType().Name)
+            {
+                case "Beckon":
+                    unblockable += ReadCardDynamicInt(card, "HpLoss", 6);
+                    break;
+                case "BadLuck":
+                    unblockable += ReadCardDynamicInt(card, "HpLoss", 13);
+                    break;
+                case "Regret":
+                    unblockable += hand.Count;
+                    break;
+                case "Burn":
+                    blockable += ReadCardDynamicInt(card, "Damage", 2);
+                    break;
+                case "Decay":
+                    blockable += ReadCardDynamicInt(card, "Damage", 2);
+                    break;
+                case "Infection":
+                    blockable += ReadCardDynamicInt(card, "Damage", 3);
+                    break;
+            }
+        }
+
         return (unblockable, blockable);
+    }
+
+    private static int ReadCardDynamicInt(CardModel card, string varName, int fallback)
+    {
+        try
+        {
+            if (card.DynamicVars.TryGetValue(varName, out var dynamicVar))
+            {
+                return Math.Max(0, (int)dynamicVar.BaseValue);
+            }
+        }
+        catch (Exception)
+        {
+            // Fall through to the card's known base value.
+        }
+
+        return fallback;
     }
 
 }
