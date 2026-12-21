@@ -80,6 +80,8 @@ internal static class SettingsClone
             HudMode = source.HudMode,
             PauseHotkey = source.PauseHotkey,
             RunJournalEnabled = source.RunJournalEnabled,
+            BuildAdvisorOnlineStatsEnabled = source.BuildAdvisorOnlineStatsEnabled,
+            UseAdvisorRoutePlanner = source.UseAdvisorRoutePlanner,
             RecordExchanges = source.RecordExchanges,
             MaxOutputTokens = source.MaxOutputTokens,
             MinDecisionIntervalSeconds = source.MinDecisionIntervalSeconds,

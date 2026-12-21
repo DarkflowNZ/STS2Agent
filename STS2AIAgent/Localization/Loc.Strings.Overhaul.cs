@@ -79,6 +79,8 @@ internal static partial class Loc
         map["暂停热键"] = "Pause key";
         map["不用热键"] = "No key";
         map["记录战绩并提供给模型"] = "Keep a run record and show it to the model";
+        map["启用 Build Advisor 联网统计（Spire Codex / Pick Coach）"] = "Fetch Spire Codex stats & Pick Coach for advisor";
+        map["使用 HP 模拟路线规划器（关闭则回退旧版）"] = "Use HP-simulated route planner (Build Advisor)";
         map["记录完整模型交互（JSONL）"] = "Record full model exchanges (JSONL)";
         map["打开交互日志目录"] = "Open exchange logs folder";
         map["一键游玩预设"] = "One-click play preset";

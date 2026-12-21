@@ -23,6 +23,7 @@ internal static class SourceCoverageTests
     private static readonly string[] KnownUncompiledSources =
     {
         "STS2AIAgent/Game/GameStateService.Strategy.cs",
+        "STS2AIAgent/Game/GameStateService.Advisor.cs",
         "STS2AIAgent/Game/HudAnchors.cs",
         "STS2AIAgent/Ui/AgentHud.cs",
         "STS2AIAgent/Ui/AgentOverlayHost.Hud.cs",

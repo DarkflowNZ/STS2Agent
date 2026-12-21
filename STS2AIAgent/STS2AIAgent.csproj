@@ -33,5 +33,8 @@
     <EmbeddedResource Include="../skills/sts2-mcp-player/references/screen-playbooks.md" LogicalName="STS2AIAgent.Sts2McpPlayer.ScreenPlaybooks.md" />
     <EmbeddedResource Include="../skills/sts2-mcp-player/references/strategy.md" LogicalName="STS2AIAgent.Sts2McpPlayer.Strategy.md" />
     <EmbeddedResource Include="Assets/jev/*.png" LogicalName="STS2AIAgent.JevLogo.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/advisor/score-weights-v1.data" LogicalName="STS2AIAgent.AdvisorData.score-weights-v1.data" />
+    <EmbeddedResource Include="Assets/advisor/segment-risk-v1.data" LogicalName="STS2AIAgent.AdvisorData.segment-risk-v1.data" />
+    <EmbeddedResource Include="Assets/advisor/build-advisor-run-priors.data" LogicalName="STS2AIAgent.AdvisorData.build-advisor-run-priors.data" />
   </ItemGroup>
 </Project>

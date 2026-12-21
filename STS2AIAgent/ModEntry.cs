@@ -2,6 +2,7 @@ using System.Threading;
 using Godot;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
+using STS2AIAgent.Advisor;
 using STS2AIAgent.Agent;
 using STS2AIAgent.Config;
 using STS2AIAgent.Game;
@@ -43,6 +44,7 @@ public static class ModEntry
             }
 
             AgentRuntime.Instance.Initialize();
+            ConfigureAdvisorHost();
             // Before anything asks for a private game member, so a renamed one is in the log a player
             // attaches to a bug report rather than only on an endpoint they have never called.
             ReflectedGameMembers.ProbeAtStartup();
@@ -69,6 +71,33 @@ public static class ModEntry
             CompanionStartupFile.Publish("failed", error: DiagnosticExport.Redact(ex.Message));
             throw;
         }
+    }
+
+    private static void ConfigureAdvisorHost()
+    {
+        string? gameVersion = null;
+        try
+        {
+            gameVersion = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance?.ReleaseInfo?.Version;
+        }
+        catch
+        {
+            // Release info is optional; StatsVersion falls back cleanly to unversioned brackets.
+        }
+
+        AdvisorHost.Current = new RuntimeAdvisorHost(gameVersion);
+    }
+
+    private sealed class RuntimeAdvisorHost(string? gameVersion) : IAdvisorHost
+    {
+        public string CacheDirectory { get; } = Path.Combine(
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData),
+            "STS2AIAgent",
+            "advisor-cache");
+
+        public bool OnlineStatsEnabled => AgentRuntime.Instance.Settings.BuildAdvisorOnlineStatsEnabled;
+        public string? GameVersion { get; } = gameVersion;
+        public void Log(string message) => Godot.GD.Print($"{LogPrefix} [Advisor] {message}");
     }
 
     private static bool IsHeadlessDisplay()

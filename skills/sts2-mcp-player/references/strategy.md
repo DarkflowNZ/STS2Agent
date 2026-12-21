@@ -21,7 +21,8 @@ Read `map.nodes[]` for the whole graph and `map.options[]` for what may be picke
 3. **`Rest` before the boss is worth more than `Rest` early.** A rest node in the last row before `map.boss_node` can be spent on the boss; one in row 2 usually cannot. When both are reachable, take the later one.
 4. **`Shop` is worth a detour when `run.gold` is above roughly 250**, because that is where card removal (`shop.remove.price`) becomes affordable alongside a purchase. Below that, a shop you walk past costs nothing.
 5. **Prefer the node whose children keep options open.** If two nodes are equally good, pick the one with more `children[]`; a row that funnels into a single node removes every later choice.
-6. **In co-op, `choose_map_node` needs everyone.** If `map.local_vote` is not null you have already voted: call `wait_until_actionable` instead of voting again. If another player voted (`map.votes[].coord` non-null) and you have not, follow their node — a split vote stalls the run, and the stall costs more than the worse node.
+6. **When `map.route_advice` is present**, treat `recommended_i` and `expected_hp_at_boss` as an advisory HP-simulated prior (default Build Advisor planner; may fall back to room-count scoring when toggled off). Override it when the deck clearly outperforms or underperforms average damage.
+7. **In co-op, `choose_map_node` needs everyone.** If `map.local_vote` is not null you have already voted: call `wait_until_actionable` instead of voting again. If another player voted (`map.votes[].coord` non-null) and you have not, follow their node — a split vote stalls the run, and the stall costs more than the worse node.
 
 ## Rest site: heal or upgrade
 
@@ -47,7 +48,7 @@ Read `shop.cards[]`, `shop.relics[]`, `shop.potions[]` and `shop.remove`. **`aff
 
 ## Card rewards: take or skip
 
-Read the whole deck and count multiplicities, not the number of grouped lines. Compare every card with skipping: take it only when it improves the next fights, fills a missing role, or strengthens a coherent plan. More synergy is not automatically more value. Check actual Exhaust keywords in your deck before valuing Exhaust-payoff cards (e.g. Feel No Pain, Pact's End); cards like Bash do not Exhaust. A large deck can work, but redundant attacks can dilute setup and defense. Never force a fixed deck-size target. To skip offered cards, call `skip_reward_cards` when `reward.pending_card_choice = true`, then finish with `collect_rewards_and_proceed` once no unskipped card/choice row remains.
+Read the whole deck and count multiplicities, not the number of grouped lines. Compare every card with skipping: take it only when it improves the next fights, fills a missing role, or strengthens a coherent plan. When `advisor` is present on reward, shop, rest, event, or relic-choice screens, treat `win_delta_pp` (`> 0` favors taking, `< 0` favors skipping), `basket_ids`, and `recommended` as calibrated statistical priors rather than hard commands — live synergies and forced edge cases still win. More synergy is not automatically more value. Check actual Exhaust keywords in your deck before valuing Exhaust-payoff cards (e.g. Feel No Pain, Pact's End); cards like Bash do not Exhaust. A large deck can work, but redundant attacks can dilute setup and defense. Never force a fixed deck-size target. To skip offered cards, call `skip_reward_cards` when `reward.pending_card_choice = true`, then finish with `collect_rewards_and_proceed` once no unskipped card/choice row remains.
 
 ## Event options: how to choose
 

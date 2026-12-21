@@ -64,6 +64,18 @@ internal sealed partial class AgentSettings
     public bool RunJournalEnabled { get; set; } = true;
 
     /// <summary>
+    /// Fetch version-matched community statistics and Pick Coach signals from Spire Codex
+    /// (disk-cached with offline fallback to bundled priors). Enabled by default.
+    /// </summary>
+    public bool BuildAdvisorOnlineStatsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Use the HP-simulated route planner derived from STS2BuildAdvisor instead of the legacy
+    /// integer-weight <c>MapRoutePolicy</c>. Enabled by default.
+    /// </summary>
+    public bool UseAdvisorRoutePlanner { get; set; } = true;
+
+    /// <summary>
     /// Opt-in recording of full redacted mod-to-model exchanges (messages, unclipped reasoning, tool
     /// calls/results, usage, and errors) to per-run JSONL files under <c>exchanges/</c>. Off by default.
     /// </summary>

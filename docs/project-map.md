@@ -607,7 +607,31 @@ The turn first uses the cheap actionable probe, then a fresh compact frame. Sand
 - `STS2AIAgent/Ui/AgentOverlayHost.RunSummary.cs` — live report card, copy and journal-clear controls on the play page.
 - `STS2AIAgent/Game/DeckStatsPolicy.cs` — pure deck type/cost/starter counts for card choices; unknown and X costs are not guessed.
 - `STS2AIAgent/Game/MapRoutePolicy.cs` — bounded graph traversal for per-option room-count ranges and advisory score.
-- `STS2AIAgent/Game/GameStateService.Strategy.cs` — screen-scoped compact deck statistics and route-advice projection.
+- `STS2AIAgent/Game/GameStateService.Strategy.cs` — screen-scoped compact deck statistics and route-advice projection (toggles between `RoutePlanner` and legacy `MapRoutePolicy`).
+- `STS2AIAgent/Game/GameStateService.Advisor.cs` — maps live STS2Agent payloads onto the headless `AdvisorService` on non-combat decision screens and exposes the HP-simulated route planner.
+- `STS2AIAgent/Advisor/AdvisorHost.cs` — Godot-free host interface (`IAdvisorHost`), embedded calibrated data loader, and ID normalization helpers.
+- `STS2AIAgent/Advisor/AdvisorModels.cs` — headless DTOs, `CardTaxonomy` (starter/Eternal/curse checks), and `CardUpgrades` delta application.
+- `STS2AIAgent/Advisor/AdvisorDataClients.cs` — disk-cached, English-only Spire Codex HTTP clients (`StatsVersion`, metrics, catalogs, events, archetypes, encounter damage, Pick Coach).
+- `STS2AIAgent/Advisor/AdvisorService.cs` — non-blocking runtime facade that warms caches in the background and formats compact LLM/MCP advisory payloads.
+- `STS2AIAgent/Advisor/ScoreWeights.cs` — loads the 15 English-translated corpus-fitted adjustment weights from `score-weights-v1.data`.
+- `STS2AIAgent/Advisor/SegmentRiskModel.cs` — logistic danger model predicting death or ≥25% max-HP damage over the next 3 map nodes.
+- `STS2AIAgent/Advisor/RunHistoryInsights.cs` — offline priors from `build-advisor-run-priors.data` (expected deck curves, duplicate penalties, skip probabilities).
+- `STS2AIAgent/Advisor/AncientRelicValues.cs` — act-specific Ancient relic lookup and corpus-verified `RelicSynergies` pairs.
+- `STS2AIAgent/Advisor/AncientRelicValues.Generated.cs` — generated Ancient relic win-rate delta table fitted on 174k runs (no Cyrillic).
+- `STS2AIAgent/Advisor/EncounterThreatModel.cs` — boss-archetype priority bonuses for upcoming encounters.
+- `STS2AIAgent/Advisor/ArchetypeAdvisor.cs` — archetype option lists, community cluster matching, hybrid targets, and missing key cards.
+- `STS2AIAgent/Advisor/CardSemanticTags.cs` — English-only mechanic tagging and stackable/repeatable detection.
+- `STS2AIAgent/Advisor/TeamAdvisor.cs` — co-op teammate role profiling and protect/empower/combo/overlap adjustments.
+- `STS2AIAgent/Advisor/TakeSkipModel.cs` — bracket-normalized win-rate delta (`WinDelta`) and calibrated per-act/deck-size take thresholds.
+- `STS2AIAgent/Advisor/DeckBuildScoring.cs` — core card scoring engine combining Codex baselines with weighted deck/relic/coach/structural adjustments.
+- `STS2AIAgent/Advisor/DeckActionPlanner.cs` — counterfactual comparison of Take, Skip, Remove, Upgrade, Rest, and SaveGold plus removal tiering.
+- `STS2AIAgent/Advisor/RelicAdvisor.cs` — deck-adjusted relic scoring shared by relic choices, shops, and Ancient event options.
+- `STS2AIAgent/Advisor/PotionAdvisor.cs` — slot- and risk-aware potion lift scoring.
+- `STS2AIAgent/Advisor/CampfireAdvisor.cs` — risk-weighted rest vs upgrade plus all 7 relic campfire options (`DIG`/`LIFT`/`COOK`/`CLONE`/`HATCH`/`KINDLE`/`MEND`).
+- `STS2AIAgent/Advisor/ShopPlanBuilder.cs` — exact knapsack basket optimizer reserving gold for S/A-tier card removals.
+- `STS2AIAgent/Advisor/SlipperyBridgeAdvisor.cs` — card-at-stake EV rule replacing survivor-biased Slippery Bridge community lifts.
+- `STS2AIAgent/Advisor/EventAdvisor.cs` — event option key parsing, Ancient/relic/event lift rating, and Slippery Bridge override.
+- `STS2AIAgent/Advisor/RoutePlanner.cs` — HP-simulated path planner to the boss using expected encounter damage and simulated rests.
 - `STS2AIAgent/Agent/JevOptionEnumerator.Numbers.cs` — numeric option descriptions from the same frame's threat and damage previews.
 
 Provider learning persists per `ModelRoleProbe.Fingerprint`, including after two live stream truncations. Model verification sends one additional streaming probe. `maxOutputTokens` defaults to 8192 (null/0 disables the cap) and is synchronized to the companion. HTTP `play_card` optionally carries `card_cid` together with `card_index`; the handler checks the live hand under the lease and refuses a stale identity without retargeting. Python forwards both fields. Co-op message progress uses the pure `TeamMessageProgress` in `Multiplayer/TeamConversation.cs`.

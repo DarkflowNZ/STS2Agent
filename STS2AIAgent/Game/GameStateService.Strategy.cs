@@ -106,11 +106,20 @@ internal static partial class GameStateService
     /// <c>map.route_advice</c>: what lies behind each selectable node, or null when the map offers no
     /// choice. <c>elites</c> and friends are the [least, most] counts on the paths behind that node.
     /// </summary>
-    private static object? BuildAgentRouteAdvice(MapPayload map, RunPayload? run)
+    private static object? BuildAgentRouteAdvice(MapPayload map, RunPayload? run, CardModel[] liveDeck)
     {
         if (map.available_nodes.Length < 2)
         {
             return null;
+        }
+
+        if (STS2AIAgent.Agent.AgentRuntime.Instance.Settings.UseAdvisorRoutePlanner)
+        {
+            var advisorRoute = BuildAdvisorRouteAdvice(map, run, liveDeck);
+            if (advisorRoute != null)
+            {
+                return advisorRoute;
+            }
         }
 
         var nodes = map.nodes

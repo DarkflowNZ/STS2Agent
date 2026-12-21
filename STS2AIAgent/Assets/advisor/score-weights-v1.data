@@ -1,0 +1,235 @@
+{
+ "contract": "score-weights-v1",
+ "created": "2026-11-02",
+ "source": "Spire Codex public run corpus (solo, 177k runs); method: outcome",
+ "decisions": {
+  "train": 368416,
+  "validation": 46091,
+  "test": 46110
+ },
+ "weights": {
+  "needs_block": 0.5,
+  "frontloaded_damage": 0.73,
+  "late_game_scaling": 0.5,
+  "needs_draw": 0.58,
+  "gives_energy": 1.0,
+  "expensive_without_energy": 1.0,
+  "hard_to_play": 1.0,
+  "boss_prep": 1.0,
+  "archetype_synergy": 0.5,
+  "upgraded_offer": 2.0,
+  "duplicate": 0.5,
+  "deck_size": 0.5,
+  "act_value": 0.7,
+  "compound_structural_penalty": 0.73,
+  "similar_situations": 1.0
+ },
+ "metrics": {
+  "hand": {
+   "temperature": 28.273,
+   "train": {
+    "decisions": 368416,
+    "nll": 0.96284,
+    "top1": 0.5438
+   },
+   "validation_won": {
+    "decisions": 46091,
+    "nll": 0.96783,
+    "top1": 0.5405
+   },
+   "validation_all": {
+    "decisions": 152567,
+    "nll": 1.01506,
+    "top1": 0.502
+   },
+   "test_won": {
+    "decisions": 46110,
+    "nll": 0.96294,
+    "top1": 0.5445
+   },
+   "test_all": {
+    "decisions": 141905,
+    "nll": 1.0109,
+    "top1": 0.5057
+   }
+  },
+  "fitted": {
+   "l2": 0.0,
+   "temperature": 35.137,
+   "train": {
+    "decisions": 368416,
+    "nll": 0.91654,
+    "top1": 0.5759
+   },
+   "validation_won": {
+    "decisions": 46091,
+    "nll": 0.92348,
+    "top1": 0.5714
+   },
+   "validation_all": {
+    "decisions": 152567,
+    "nll": 0.98161,
+    "top1": 0.5316
+   },
+   "test_won": {
+    "decisions": 46110,
+    "nll": 0.92272,
+    "top1": 0.5723
+   },
+   "test_all": {
+    "decisions": 141905,
+    "nll": 0.97977,
+    "top1": 0.5333
+   }
+  },
+  "outcome_check_test": {
+   "disagreements": 24241,
+   "share": 0.1708,
+   "took_fitted": 11467,
+   "win_rate_fitted": 0.3316,
+   "took_hand": 7544,
+   "win_rate_hand": 0.3342
+  },
+  "l2_search": [
+   {
+    "l2": 0.1,
+    "validation_nll": 0.96039
+   },
+   {
+    "l2": 0.03,
+    "validation_nll": 0.95132
+   },
+   {
+    "l2": 0.01,
+    "validation_nll": 0.94113
+   },
+   {
+    "l2": 0.003,
+    "validation_nll": 0.93183
+   },
+   {
+    "l2": 0.001,
+    "validation_nll": 0.9267
+   },
+   {
+    "l2": 0.0,
+    "validation_nll": 0.92348
+   }
+  ],
+  "outcome_model": {
+   "ratios": {
+    "needs_block": [
+     -0.08,
+     0.061
+    ],
+    "frontloaded_damage": [
+     0.553,
+     0.139
+    ],
+    "late_game_scaling": [
+     -0.159,
+     0.149
+    ],
+    "needs_draw": [
+     0.502,
+     0.096
+    ],
+    "gives_energy": [
+     -2.333,
+     3.144
+    ],
+    "expensive_without_energy": [
+     -0.499,
+     5.826
+    ],
+    "hard_to_play": [
+     9.822,
+     7.089
+    ],
+    "boss_prep": [
+     0.0,
+     0.0
+    ],
+    "archetype_synergy": [
+     -0.013,
+     0.052
+    ],
+    "upgraded_offer": [
+     2.849,
+     0.34
+    ],
+    "duplicate": [
+     -0.589,
+     0.196
+    ],
+    "deck_size": [
+     -2.243,
+     0.871
+    ],
+    "act_value": [
+     0.408,
+     0.206
+    ],
+    "compound_structural_penalty": [
+     0.31,
+     0.271
+    ],
+    "similar_situations": [
+     1.057,
+     0.078
+    ]
+   },
+   "weights": {
+    "needs_block": 0.5,
+    "frontloaded_damage": 0.73,
+    "late_game_scaling": 0.5,
+    "needs_draw": 0.58,
+    "gives_energy": 1.0,
+    "expensive_without_energy": 1.0,
+    "hard_to_play": 1.0,
+    "boss_prep": 1.0,
+    "archetype_synergy": 0.5,
+    "upgraded_offer": 2.0,
+    "duplicate": 0.5,
+    "deck_size": 0.5,
+    "act_value": 0.7,
+    "compound_structural_penalty": 0.73,
+    "similar_situations": 1.0
+   },
+   "validation_won": {
+    "decisions": 46091,
+    "nll": 0.95346,
+    "top1": 0.5475
+   },
+   "test_won": {
+    "decisions": 46110,
+    "nll": 0.94917,
+    "top1": 0.5503
+   },
+   "outcome_check_test": {
+    "disagreements": 10044,
+    "share": 0.0708,
+    "took_fitted": 4245,
+    "win_rate_fitted": 0.3519,
+    "took_hand": 3669,
+    "win_rate_hand": 0.3344
+   },
+   "outcome_check_validation": {
+    "disagreements": 10798,
+    "share": 0.0708,
+    "took_fitted": 4493,
+    "win_rate_fitted": 0.3345,
+    "took_hand": 3969,
+    "win_rate_hand": 0.2973
+   }
+  },
+  "outcome_check_validation": {
+   "disagreements": 26192,
+   "share": 0.1717,
+   "took_fitted": 12514,
+   "win_rate_fitted": 0.3176,
+   "took_hand": 8005,
+   "win_rate_hand": 0.3183
+  }
+ }
+}

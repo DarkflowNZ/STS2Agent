@@ -91,6 +91,8 @@ internal sealed partial class AgentOverlayHost
             index => PersistExperience(s => s.PauseHotkey = PauseKeys[index])));
 
         controls.Add(ExperienceCheck(Loc.T("记录战绩并提供给模型"), settings.RunJournalEnabled, (s, on) => s.RunJournalEnabled = on));
+        controls.Add(ExperienceCheck(Loc.T("启用 Build Advisor 联网统计（Spire Codex / Pick Coach）"), settings.BuildAdvisorOnlineStatsEnabled, (s, on) => s.BuildAdvisorOnlineStatsEnabled = on));
+        controls.Add(ExperienceCheck(Loc.T("使用 HP 模拟路线规划器（关闭则回退旧版）"), settings.UseAdvisorRoutePlanner, (s, on) => s.UseAdvisorRoutePlanner = on));
         controls.Add(ExperienceCheck(Loc.T("记录完整模型交互（JSONL）"), settings.RecordExchanges, (s, on) => s.RecordExchanges = on));
         controls.Add(UiFactory.Button(Loc.T("打开交互日志目录"), () =>
         {

@@ -1232,5 +1232,16 @@ internal static class TestRunner
         yield return ("ExchangeLog.DeduplicatesStaticPromptsPrefixesToolsAndResetsOnRotate", ExchangeLogTests.ExchangeLog_DeduplicatesStaticPromptsPrefixesToolsAndResetsOnRotate);
         yield return ("ExchangeLog.FormatToolSummary", ExchangeLogTests.FormatToolSummary_FormatsOkAndRedactedError);
         yield return ("ExchangeLog.RecordsPlanStepsAndStopReasonWhenPresent", ExchangeLogTests.ExchangeLog_RecordsPlanStepsAndStopReasonWhenPresent);
+        yield return ("Advisor.ScoreWeightsLoadsAll15Keys", () => Task.Run(AdvisorTests.ScoreWeights_LoadsAll15TranslatedKeys));
+        yield return ("Advisor.BundledModelsLoad", () => Task.Run(AdvisorTests.BundledModels_LoadAndProduceValidPredictions));
+        yield return ("Advisor.TakeSkipModelFrame", () => Task.Run(AdvisorTests.TakeSkipModel_UsesNormalizedFrameAndReturnsExpectedSign));
+        yield return ("Advisor.RelicSynergiesAndAncient", () => Task.Run(AdvisorTests.RelicSynergies_AndAncientRelicValues_Work));
+        yield return ("Advisor.ShopPlanRemovalAndBasket", () => Task.Run(AdvisorTests.ShopPlanBuilder_ReservesHighPriorityRemovalAndOptimizesBasket));
+        yield return ("Advisor.CampfireRestVsSmith", () => Task.Run(AdvisorTests.CampfireAdvisor_PrefersRestWhenCriticallyLowAndSmithWhenHealthy));
+        yield return ("Advisor.SlipperyBridgeStarter", () => Task.Run(AdvisorTests.SlipperyBridgeAdvisor_NeverPaysHpForStarterOrWeakCard));
+        yield return ("Advisor.RoutePlannerAvoidsLethal", () => Task.Run(AdvisorTests.RoutePlanner_AvoidsLethalElitePathAndPicksSurvivablePath));
+        yield return ("Advisor.StatsVersionPatchMatching", () => Task.Run(AdvisorTests.StatsVersion_MatchesPlayedPatchAndRejectsNewerVersions));
+        yield return ("Advisor.SettingsDefaultsAndClone", () => Task.Run(AdvisorTests.Settings_DefaultsOnAndSurvivesClone));
+        yield return ("Advisor.NoCyrillicText", () => Task.Run(AdvisorTests.AdvisorSources_HaveNoCyrillicText));
     }
 }

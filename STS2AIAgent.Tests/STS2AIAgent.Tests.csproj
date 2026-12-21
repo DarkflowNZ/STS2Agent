@@ -98,6 +98,7 @@
     -->
     <Compile Include="..\STS2AIAgent\Game\DeckStatsPolicy.cs" Link="Game\DeckStatsPolicy.cs" />
     <Compile Include="..\STS2AIAgent\Game\MapRoutePolicy.cs" Link="Game\MapRoutePolicy.cs" />
+    <Compile Include="..\STS2AIAgent\Advisor\*.cs" Link="Advisor\%(Filename)%(Extension)" />
     <Compile Include="..\STS2AIAgent\Agent\SandpitSafetyPolicy.cs" Link="Agent\SandpitSafetyPolicy.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlayPhases.cs" Link="Agent\PlayPhases.cs" />
     <Compile Include="..\STS2AIAgent\Agent\AgentTurnCanceledException.cs" Link="Agent\AgentTurnCanceledException.cs" />
@@ -190,6 +191,9 @@
     <EmbeddedResource Include="../skills/sts2-mcp-player/SKILL.md" LogicalName="STS2AIAgent.Sts2McpPlayer.Skill.md" />
     <EmbeddedResource Include="../skills/sts2-mcp-player/references/screen-playbooks.md" LogicalName="STS2AIAgent.Sts2McpPlayer.ScreenPlaybooks.md" />
     <EmbeddedResource Include="../skills/sts2-mcp-player/references/strategy.md" LogicalName="STS2AIAgent.Sts2McpPlayer.Strategy.md" />
+    <EmbeddedResource Include="../STS2AIAgent/Assets/advisor/score-weights-v1.data" LogicalName="STS2AIAgent.AdvisorData.score-weights-v1.data" />
+    <EmbeddedResource Include="../STS2AIAgent/Assets/advisor/segment-risk-v1.data" LogicalName="STS2AIAgent.AdvisorData.segment-risk-v1.data" />
+    <EmbeddedResource Include="../STS2AIAgent/Assets/advisor/build-advisor-run-priors.data" LogicalName="STS2AIAgent.AdvisorData.build-advisor-run-priors.data" />
   </ItemGroup>
   <ItemGroup>
     <!--

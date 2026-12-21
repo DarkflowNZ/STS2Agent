@@ -159,7 +159,7 @@ internal static partial class GameStateService
             run = BuildAgentRunPayload(runState, run, screen, glossaryTerms, drawStacks, discardStacks, exhaustStacks),
             multiplayer = BuildAgentMultiplayerPayload(multiplayer),
             multiplayer_lobby = BuildAgentMultiplayerLobbyPayload(multiplayerLobby),
-            map = BuildAgentMapPayload(map, run),
+            map = BuildAgentMapPayload(map, run, runState),
             selection = BuildAgentSelectionPayload(selection, glossaryTerms),
             character_select = BuildAgentCharacterSelectPayload(characterSelect),
             timeline = BuildAgentTimelinePayload(timeline),
@@ -181,6 +181,7 @@ internal static partial class GameStateService
                 },
             modal = BuildAgentModalPayload(modal),
             game_over = BuildAgentGameOverPayload(gameOver),
+            advisor = BuildAgentAdvisorPayload(screen, inCombat, run, GetLocalPlayer(runState)?.Deck.Cards.ToArray() ?? Array.Empty<CardModel>(), map, reward, shop, rest, eventPayload, chest),
             glossary = BuildAgentGlossary(glossaryTerms)
         };
     }
@@ -653,7 +654,7 @@ internal static partial class GameStateService
         };
     }
 
-    private static object? BuildAgentMapPayload(MapPayload? map, RunPayload? run)
+    private static object? BuildAgentMapPayload(MapPayload? map, RunPayload? run, RunState? runState)
     {
         if (map == null)
         {
@@ -696,7 +697,7 @@ internal static partial class GameStateService
                             : string.Empty)
             }).ToArray(),
             // What is behind each option, with a score and a reason; null when there is no choice.
-            route_advice = BuildAgentRouteAdvice(map, run)
+            route_advice = BuildAgentRouteAdvice(map, run, GetLocalPlayer(runState)?.Deck.Cards.ToArray() ?? Array.Empty<CardModel>())
         };
     }
 
