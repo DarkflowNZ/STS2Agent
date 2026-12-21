@@ -1,4 +1,6 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using STS2AIAgent.Config;
 
@@ -71,6 +73,19 @@ internal sealed record ExchangeRecord(
 /// string passes through <see cref="DiagnosticExport.Redact"/> before storage, image blobs are never
 /// written (only <c>has_image: true</c>), and persistence failures are swallowed so diagnostics can
 /// never interrupt gameplay.
+/// <para>
+/// To keep the JSONL file as lean as possible without losing information, serialization tracks
+/// per-file state (reset on file creation/rotation): static <c>system</c> messages are emitted once
+/// with a short <c>id</c> (<c>s1</c>, <c>s2</c>, …) and replaced with <c>{"role":"system","ref":"s1"}</c>
+/// thereafter; repeated <c>request_messages</c> prefixes within a multi-round turn are omitted with
+/// <c>prefix_messages_omitted</c>; JSON <c>user</c> state objects are emitted unescaped and diffed
+/// losslessly against the prior state (<c>content_diff</c> with <c>$del</c> for removed keys, or
+/// <c>unchanged: true</c>); JSON tool-call <c>arguments</c>/<c>result</c> are emitted unescaped;
+/// unchanged <c>run_id</c>, <c>source</c>, <c>model</c>, <c>channel</c>, and <c>tool_names</c> are
+/// omitted; unreported usage flags, redundant turn totals, default <c>false</c> flags, and empty
+/// collections are omitted. The in-memory <see cref="Snapshot"/> ring buffer retains full uncompacted
+/// records.
+/// </para>
 /// </remarks>
 internal sealed class ExchangeLog
 {
@@ -81,11 +96,78 @@ internal sealed class ExchangeLog
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = null,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
+
+    private sealed record CompactExchangeUsage(
+        int? prompt_tokens = null,
+        int? completion_tokens = null,
+        int? total_tokens = null,
+        int? cached_prompt_tokens = null);
+
+    private sealed record CompactExchangeMessage(
+        string role,
+        string? id = null,
+        string? @ref = null,
+        object? content = null,
+        JsonObject? content_diff = null,
+        bool? unchanged = null,
+        string? reasoning = null,
+        string? tool_call_id = null,
+        IReadOnlyList<ExchangeToolCallRef>? tool_calls = null,
+        bool? has_image = null);
+
+    private sealed record CompactExchangeToolCall(
+        string name,
+        object arguments,
+        object result,
+        bool? is_error = null,
+        bool? is_act = null);
+
+    private sealed record CompactExchangeRound(
+        int round,
+        string? channel,
+        bool? stream_demoted,
+        long latency_ms,
+        int? prefix_messages_omitted,
+        IReadOnlyList<CompactExchangeMessage>? request_messages,
+        IReadOnlyList<string>? tool_names,
+        string? reasoning,
+        string? assistant_text,
+        IReadOnlyList<CompactExchangeToolCall>? tool_calls,
+        CompactExchangeUsage? usage,
+        string? error);
+
+    private sealed record CompactExchangeRecord(
+        string turn_id,
+        string? run_id,
+        string timestamp,
+        string? source,
+        string? model,
+        string? acted,
+        string? action_outcome,
+        string? error,
+        string? failure_kind,
+        int? total_requests,
+        int? total_tokens,
+        IReadOnlyList<CompactExchangeRound> rounds);
+
+    private sealed class FileDedupState
+    {
+        public Dictionary<string, string> SystemPromptIds { get; } = new(StringComparer.Ordinal);
+        public string[]? LastToolNames { get; set; }
+        public bool HasRunId { get; set; }
+        public string? LastRunId { get; set; }
+        public string? LastSource { get; set; }
+        public string? LastModel { get; set; }
+        public string? LastChannel { get; set; }
+        public JsonObject? LastUserState { get; set; }
+    }
 
     private readonly object _gate = new();
     private readonly List<ExchangeRecord> _entries = new();
+    private readonly Dictionary<string, FileDedupState> _fileStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _directory;
     private readonly int _capacity;
     private readonly long _maxFileBytes;
@@ -168,18 +250,372 @@ internal sealed class ExchangeLog
         {
             System.IO.Directory.CreateDirectory(_directory);
             var path = FilePathFor(entry.run_id);
-            if (File.Exists(path) && new FileInfo(path).Length >= _maxFileBytes)
+            if (!File.Exists(path))
+            {
+                _fileStates.Remove(path);
+            }
+            else if (new FileInfo(path).Length >= _maxFileBytes)
             {
                 File.Move(path, path + ".previous", overwrite: true);
+                _fileStates.Remove(path);
             }
 
-            var line = JsonSerializer.Serialize(entry, JsonOptions) + Environment.NewLine;
+            if (!_fileStates.TryGetValue(path, out var state))
+            {
+                state = new FileDedupState();
+                _fileStates[path] = state;
+            }
+
+            var compact = CompactForJsonl(entry, state);
+            var line = JsonSerializer.Serialize(compact, JsonOptions) + Environment.NewLine;
             File.AppendAllText(path, line);
         }
         catch (Exception)
         {
             // Exchange recording is strictly best-effort and must never stop gameplay.
         }
+    }
+
+    private static CompactExchangeRecord CompactForJsonl(ExchangeRecord entry, FileDedupState state)
+    {
+        IReadOnlyList<ExchangeMessage>? previousRoundMessages = null;
+        var rounds = new List<CompactExchangeRound>(entry.rounds.Count);
+
+        foreach (var round in entry.rounds)
+        {
+            var omittedPrefix = 0;
+            if (previousRoundMessages != null)
+            {
+                var maxShared = Math.Min(previousRoundMessages.Count, round.request_messages.Count);
+                while (omittedPrefix < maxShared && MessagesEqual(previousRoundMessages[omittedPrefix], round.request_messages[omittedPrefix]))
+                {
+                    omittedPrefix++;
+                }
+            }
+
+            List<CompactExchangeMessage>? compactMessages = null;
+            if (omittedPrefix < round.request_messages.Count)
+            {
+                compactMessages = new List<CompactExchangeMessage>(round.request_messages.Count - omittedPrefix);
+                for (var i = omittedPrefix; i < round.request_messages.Count; i++)
+                {
+                    compactMessages.Add(CompactMessage(round.request_messages[i], state));
+                }
+            }
+
+            var currentTools = round.tool_names is { Count: > 0 }
+                ? round.tool_names as string[] ?? round.tool_names.ToArray()
+                : Array.Empty<string>();
+            IReadOnlyList<string>? emittedTools = null;
+            if (state.LastToolNames == null)
+            {
+                if (currentTools.Length > 0)
+                {
+                    emittedTools = currentTools;
+                }
+
+                state.LastToolNames = currentTools;
+            }
+            else if (!state.LastToolNames.SequenceEqual(currentTools, StringComparer.Ordinal))
+            {
+                emittedTools = currentTools;
+                state.LastToolNames = currentTools;
+            }
+
+            string? emittedChannel = null;
+            if (!string.Equals(state.LastChannel, round.channel, StringComparison.Ordinal))
+            {
+                emittedChannel = round.channel;
+                state.LastChannel = round.channel;
+            }
+
+            IReadOnlyList<CompactExchangeToolCall>? compactToolCalls = round.tool_calls.Count > 0
+                ? round.tool_calls.Select(tc => new CompactExchangeToolCall(
+                    tc.name,
+                    ParseJsonOrString(tc.arguments),
+                    ParseJsonOrString(tc.result),
+                    is_error: tc.is_error ? true : null,
+                    is_act: tc.is_act ? true : null)).ToArray()
+                : null;
+
+            rounds.Add(new CompactExchangeRound(
+                round.round,
+                emittedChannel,
+                stream_demoted: round.stream_demoted ? true : null,
+                round.latency_ms,
+                prefix_messages_omitted: omittedPrefix > 0 ? omittedPrefix : null,
+                request_messages: compactMessages,
+                tool_names: emittedTools,
+                round.reasoning,
+                round.assistant_text,
+                compactToolCalls,
+                CompactUsage(round.usage),
+                round.error));
+
+            previousRoundMessages = round.request_messages;
+        }
+
+        string? emittedRunId = null;
+        if (!state.HasRunId || !string.Equals(state.LastRunId, entry.run_id, StringComparison.Ordinal))
+        {
+            emittedRunId = entry.run_id;
+            state.HasRunId = true;
+            state.LastRunId = entry.run_id;
+        }
+
+        string? emittedSource = null;
+        if (!string.Equals(state.LastSource, entry.source, StringComparison.Ordinal))
+        {
+            emittedSource = entry.source;
+            state.LastSource = entry.source;
+        }
+
+        string? emittedModel = null;
+        if (!string.Equals(state.LastModel, entry.model, StringComparison.Ordinal))
+        {
+            emittedModel = entry.model;
+            state.LastModel = entry.model;
+        }
+
+        int? emittedTotalRequests = entry.total_requests == entry.rounds.Count ? null : entry.total_requests;
+        int? emittedTotalTokens = entry.rounds.Count == 1
+            && rounds[0].usage?.total_tokens != null
+            && rounds[0].usage!.total_tokens == entry.total_tokens
+            ? null
+            : entry.total_tokens;
+
+        return new CompactExchangeRecord(
+            entry.turn_id,
+            emittedRunId,
+            entry.timestamp,
+            emittedSource,
+            emittedModel,
+            entry.acted,
+            entry.action_outcome,
+            entry.error,
+            entry.failure_kind,
+            emittedTotalRequests,
+            emittedTotalTokens,
+            rounds);
+    }
+
+    private static CompactExchangeUsage? CompactUsage(ExchangeUsage? usage)
+    {
+        if (usage == null)
+        {
+            return null;
+        }
+
+        int? prompt = usage.prompt_tokens_reported ? usage.prompt_tokens : null;
+        int? completion = usage.completion_tokens_reported ? usage.completion_tokens : null;
+        int? cached = usage.cached_prompt_tokens_reported ? usage.cached_prompt_tokens : null;
+        int? total = usage.total_tokens != 0 || prompt != null || completion != null ? usage.total_tokens : null;
+
+        if (prompt == null && completion == null && cached == null && total == null)
+        {
+            return null;
+        }
+
+        return new CompactExchangeUsage(prompt, completion, total, cached);
+    }
+
+    private static CompactExchangeMessage CompactMessage(ExchangeMessage message, FileDedupState state)
+    {
+        if (string.Equals(message.role, "system", StringComparison.Ordinal)
+            && message.content != null
+            && message.reasoning == null
+            && message.tool_call_id == null
+            && message.tool_calls == null
+            && !message.has_image)
+        {
+            if (state.SystemPromptIds.TryGetValue(message.content, out var existingId))
+            {
+                return new CompactExchangeMessage(message.role, @ref: existingId);
+            }
+
+            var newId = "s" + (state.SystemPromptIds.Count + 1);
+            state.SystemPromptIds[message.content] = newId;
+            return new CompactExchangeMessage(message.role, id: newId, content: message.content);
+        }
+
+        if (string.Equals(message.role, "user", StringComparison.Ordinal)
+            && message.content != null
+            && message.reasoning == null
+            && message.tool_call_id == null
+            && message.tool_calls == null
+            && TryParseJsonObject(message.content, out var stateObj))
+        {
+            var previous = state.LastUserState;
+            state.LastUserState = stateObj;
+            if (previous != null)
+            {
+                var diff = ComputeJsonDiff(previous, stateObj);
+                if (diff.Count == 0)
+                {
+                    return new CompactExchangeMessage(
+                        message.role,
+                        unchanged: true,
+                        has_image: message.has_image ? true : null);
+                }
+
+                var diffLen = diff.ToJsonString(JsonOptions).Length;
+                var fullLen = stateObj.ToJsonString(JsonOptions).Length;
+                if (diffLen < fullLen)
+                {
+                    return new CompactExchangeMessage(
+                        message.role,
+                        content_diff: diff,
+                        has_image: message.has_image ? true : null);
+                }
+            }
+
+            return new CompactExchangeMessage(
+                message.role,
+                content: stateObj,
+                has_image: message.has_image ? true : null);
+        }
+
+        return new CompactExchangeMessage(
+            message.role,
+            content: message.content == null ? null : ParseJsonOrString(message.content),
+            reasoning: message.reasoning,
+            tool_call_id: message.tool_call_id,
+            tool_calls: message.tool_calls,
+            has_image: message.has_image ? true : null);
+    }
+
+    private static bool TryParseJsonObject(string text, out JsonObject obj)
+    {
+        obj = null!;
+        var span = text.AsSpan().TrimStart();
+        if (span.Length < 2 || span[0] != '{')
+        {
+            return false;
+        }
+
+        try
+        {
+            if (JsonNode.Parse(text) is JsonObject parsed)
+            {
+                obj = parsed;
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+            // Not valid JSON; emit as string.
+        }
+
+        return false;
+    }
+
+    private static object ParseJsonOrString(string text)
+    {
+        var span = text.AsSpan().TrimStart();
+        if (span.Length < 2 || (span[0] != '{' && span[0] != '['))
+        {
+            return text;
+        }
+
+        try
+        {
+            var node = JsonNode.Parse(text);
+            if (node is JsonObject or JsonArray)
+            {
+                return node;
+            }
+        }
+        catch (JsonException)
+        {
+            // Keep raw redacted string.
+        }
+
+        return text;
+    }
+
+    private static JsonObject ComputeJsonDiff(JsonObject previous, JsonObject current)
+    {
+        var diff = new JsonObject();
+        JsonArray? deleted = null;
+
+        foreach (var kvp in previous)
+        {
+            if (!current.ContainsKey(kvp.Key))
+            {
+                deleted ??= new JsonArray();
+                deleted.Add(kvp.Key);
+            }
+        }
+
+        foreach (var kvp in current)
+        {
+            if (!previous.TryGetPropertyValue(kvp.Key, out var oldVal))
+            {
+                diff[kvp.Key] = kvp.Value?.DeepClone();
+                continue;
+            }
+
+            if (JsonNode.DeepEquals(oldVal, kvp.Value))
+            {
+                continue;
+            }
+
+            if (oldVal is JsonObject oldObj && kvp.Value is JsonObject newObj)
+            {
+                var nested = ComputeJsonDiff(oldObj, newObj);
+                if (nested.Count > 0)
+                {
+                    diff[kvp.Key] = nested;
+                }
+            }
+            else
+            {
+                diff[kvp.Key] = kvp.Value?.DeepClone();
+            }
+        }
+
+        if (deleted != null)
+        {
+            diff["$del"] = deleted;
+        }
+
+        return diff;
+    }
+
+    private static bool MessagesEqual(ExchangeMessage a, ExchangeMessage b)
+    {
+        if (!string.Equals(a.role, b.role, StringComparison.Ordinal)
+            || !string.Equals(a.content, b.content, StringComparison.Ordinal)
+            || !string.Equals(a.reasoning, b.reasoning, StringComparison.Ordinal)
+            || !string.Equals(a.tool_call_id, b.tool_call_id, StringComparison.Ordinal)
+            || a.has_image != b.has_image)
+        {
+            return false;
+        }
+
+        var callsA = a.tool_calls;
+        var callsB = b.tool_calls;
+        if (callsA == null && callsB == null)
+        {
+            return true;
+        }
+
+        if (callsA == null || callsB == null || callsA.Count != callsB.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < callsA.Count; i++)
+        {
+            if (!string.Equals(callsA[i].id, callsB[i].id, StringComparison.Ordinal)
+                || !string.Equals(callsA[i].name, callsB[i].name, StringComparison.Ordinal)
+                || !string.Equals(callsA[i].arguments, callsB[i].arguments, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static ExchangeRecord RedactRecord(ExchangeRecord entry) => entry with

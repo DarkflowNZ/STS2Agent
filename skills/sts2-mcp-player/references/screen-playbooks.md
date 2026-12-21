@@ -56,7 +56,7 @@ This file is about **how to drive a screen**. For **what to choose** where the c
 - For unsupported ally-target cards, expect the payload to mark them unplayable instead of guessing targets.
 - Do the arithmetic from `combat.threat` (`block_needed`, `lethal`, `kill_options`) and `hand[].vs` (exact damage per enemy).
 - When the `act` schema offers `then`, plan known combat steps in one call (at most nine follow-ups),
-  using `card_cid` for cards. Stop before an unknown draw or choice. Each step is rechecked and the
+  using `card_cid` for cards. Stop before an unknown draw or a card/potion that opens `CARD_SELECTION` (e.g. `Secret Technique` or tutors). Each step is rechecked and the
   plan stops on divergence or a non-completed result.
 
 ## CARD_SELECTION

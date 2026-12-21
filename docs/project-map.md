@@ -538,6 +538,7 @@ most nine follow-ups and stop before unknown draw/choice outcomes.
 - **Release:** `package-release.ps1` and `package-steam-workshop.ps1` run `test-release-compatibility.ps1` on the packaged DLL with two actual game versions before generating the ZIP or upload configuration. See also `check_release_package.py`, `check_release_metadata.py`, and static `preflight-release.ps1`.
 - **Gates:** `python scripts/check_verification_gates.py` (api-facts, doc marks, docs tracked, links, script encoding — `.ps1` with non-ASCII needs a UTF-8 BOM, ps1/sh syntax, architecture facts, api schema, lockfile).
 - **Live validation** (game running): `python scripts/run_sts2_validation.py <mod-load|state-summary|state-invariants|main-menu-active-run|…>`, `scripts/test-*.ps1|.sh`, and `scripts/test-in-game-autoplay.ps1` / `scripts/in_game_autoplay_probe.py` (isolated windowed/headless built-in `AgentRuntime` + Overlay/HUD end-to-end probe with zero-cost Mock OpenAI SSE or opt-in `--live-base-url`). These never count as offline evidence, and offline tests never count as live acceptance.
+- **Exchange log analysis:** `python scripts/analyze_exchange.py <RUN.jsonl>` (`--decisions`, `--combat`, `--floor N`, `--turn T`, `--json`; tested by `scripts/test-analyze-exchange.py`). Always use this instead of reading raw exchange JSONL logs directly.
 
 | Command | Covers |
 |---|---|

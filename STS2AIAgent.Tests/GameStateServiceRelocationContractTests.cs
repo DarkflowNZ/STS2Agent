@@ -231,8 +231,8 @@ internal static class GameStateServiceRelocationContractTests
         ["BuildRewardCardOptionPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "81419a2b5f20245538f98f68f1f49935404f874fb567330c7f205f99cd8e5a4a"),
         ["BuildBundleCardPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "0e7bab63649d7b4cc9f7253a0467dcce4980bc27090df0fb812d82bac3d49d81"),
         ["BuildRewardAlternativePayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "8d867e11fadb06fd2c15b4f52f5e15231fcdd96741d1c5d73ca620bbd8ff38a2"),
-        ["BuildRunRelicPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "a636c4d8583df7923a0e74cf971b8a617e7490e67056337817b5bbda2f4f1bdf"),
-        ["BuildRunPotionPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "afcda41a6fb11ca24f1f38bb776de8b13237df6f27c8b1aea67ca6d94573ce16"),
+        ["BuildRunRelicPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "1e64ef307165e673f29f1dbefbc1b055add33faecea8d05f16a9e28bc75f43ae"),
+        ["BuildRunPotionPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "69fde48f41c8a62b5de8cef84ae1af89a6a0436b9e91e702634b224475567fa7"),
         ["RawTextOrNull"] = ("STS2AIAgent/Game/GameStateService.cs", "18842f331110953fa0b4999e7efe9383feedc6b654f8a3f91c62670c1cb95579"),
         ["GetEventOptionWillKillPlayer"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "14b90dc6f74d6704bba17aa3c1c627e498dafb0096c2ba73e80c1e77510dad6e"),
         // v0.113.0: the single ascension cap split into maxStandardAscension + maxBlitzAscension;

@@ -561,7 +561,9 @@ internal static partial class GameStateService
             open = shop.is_open,
             can_open = shop.can_open,
             can_close = shop.can_close,
-            cards = shop.cards.Select(card =>
+            cards = shop.cards
+                .Where(card => card.is_stocked)
+                .Select(card =>
                 BuildAgentPricedCardPayload(
                     card.index,
                     card.card_id,

@@ -47,7 +47,7 @@ Read `shop.cards[]`, `shop.relics[]`, `shop.potions[]` and `shop.remove`. **`aff
 
 ## Card rewards: take or skip
 
-Read the whole deck and count multiplicities, not the number of grouped lines. Compare every card with skipping: take it only when it improves the next fights, fills a missing role, or strengthens a coherent plan. More synergy is not automatically more value. A large deck can work, but redundant attacks can dilute setup and defense. Never force a fixed deck-size target. To skip offered cards, call `skip_reward_cards` when `reward.pending_card_choice = true`, then finish with `collect_rewards_and_proceed` once no unskipped card/choice row remains.
+Read the whole deck and count multiplicities, not the number of grouped lines. Compare every card with skipping: take it only when it improves the next fights, fills a missing role, or strengthens a coherent plan. More synergy is not automatically more value. Check actual Exhaust keywords in your deck before valuing Exhaust-payoff cards (e.g. Feel No Pain, Pact's End); cards like Bash do not Exhaust. A large deck can work, but redundant attacks can dilute setup and defense. Never force a fixed deck-size target. To skip offered cards, call `skip_reward_cards` when `reward.pending_card_choice = true`, then finish with `collect_rewards_and_proceed` once no unskipped card/choice row remains.
 
 ## Event options: how to choose
 
@@ -80,11 +80,12 @@ Check in order:
 
 1. **Read `combat.action_readiness` first** to decide act vs wait.
 2. **Read `combat.lethal_risks[]` before spending energy.** `sandpit_countdown` (on The Insatiable) kills at 0 regardless of HP, block or Buffer; at counter 1, play FRANTIC_ESCAPE before other actions spend its energy.
-3. **If `combat.end_turn_will_kill_player` is true, do not end the turn.** Fix the stated cause (escape, draw, potions, block or confirmed kill); this flags danger to YOU. If unrecoverable, stop for player input.
+3. **If `combat.end_turn_will_kill_player` is true, do not end the turn.** Fix the stated cause (escape, draw, potions, block or confirmed kill); this flags danger to YOU. If unrecoverable, stop for player input—in solo autoplay, if no legal survival/lethal action exists, end the turn rather than stalling.
 4. **Minimise `combat.enemies[].intents[].total_damage` reaching you.** Killing a heavy attacker usually beats blocking it because it also stops next turn.
 5. **Reserve survival costs first.** Hand lines and `values[].preview` already include Strength; check target multipliers separately. Finish draws before BATTLE_TRANCE.
 6. **Never force unsupported ally targets**—trust `playable: false`.
 7. **Track secondary resources and orb passives:** `combat.player.stars` (Regent), `combat.player.available_arrows`/`combat.player.melody` (Fool: shots spend arrows; Steady Cadence clears active melodies), and `combat.threat.end_of_turn_orb_block` (in `block_needed`).
+8. **Respect enemy defensive/revive powers:** against `SLIPPERY_POWER`, avoid wasting big hits or Exhaust debuffs into capped damage (clearing the last stack often beats blocking 1 HP); against `ILLUSION_POWER`, avoid repeatedly killing reviving minions instead of their leader.
 
 ## Co-op: dividing the work
 

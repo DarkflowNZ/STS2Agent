@@ -99,7 +99,7 @@ internal static class GameDataExportService
             {
                 id = relic.Id.Entry,
                 name = ResolveText(relic.Title),
-                description = RawTextOrNull(() => relic.DynamicDescription),
+                description = FormattedTextOrNull(() => relic.DynamicDescription),
                 rarity = relic.Rarity.ToString(),
                 pool = relic.Pool.ToString().ToLowerInvariant(),
                 is_melted = relic.IsMelted
@@ -115,7 +115,7 @@ internal static class GameDataExportService
             {
                 id = potion.Id.Entry,
                 name = ResolveText(potion.Title),
-                description = RawTextOrNull(() => potion.DynamicDescription),
+                description = FormattedTextOrNull(() => potion.DynamicDescription),
                 rarity = potion.Rarity.ToString(),
                 pool = potion.Pool.ToString().ToLowerInvariant(),
                 usage = potion.Usage.ToString(),
@@ -550,6 +550,39 @@ internal static class GameDataExportService
         {
             return null;
         }
+    }
+
+    /// <summary>Formats a localized string so dynamic placeholders like {Damage}/{Heal}/{Rooms} resolve, falling back to raw text.</summary>
+    private static string? FormattedTextOrNull(Func<LocString?> read)
+    {
+        LocString? loc;
+        try
+        {
+            loc = read();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NullReferenceException or KeyNotFoundException or FormatException)
+        {
+            return null;
+        }
+
+        if (loc == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var formatted = loc.GetFormattedText();
+            if (!string.IsNullOrWhiteSpace(formatted))
+            {
+                return formatted;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NullReferenceException or KeyNotFoundException or FormatException)
+        {
+        }
+
+        return RawTextOrNull(() => loc);
     }
 
     private readonly record struct CardDynamicValueInfo(

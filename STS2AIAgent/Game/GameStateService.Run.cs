@@ -139,7 +139,7 @@ internal static partial class GameStateService
             index = index,
             relic_id = relic.Id.Entry,
             name = relic.Title.GetFormattedText(),
-            description = RawTextOrNull(() => relic.DynamicDescription),
+            description = FormattedTextOrNull(() => relic.DynamicDescription),
             // RelicModel has no Amount, which is what this read, so stack was null for every relic. The
             // number a player sees on a relic is DisplayAmount, shown when ShowCounter says so.
             stack = SafeReadBool(() => relic.ShowCounter) ? SafeReadNullableInt(() => relic.DisplayAmount) : null,
@@ -164,7 +164,7 @@ internal static partial class GameStateService
             index = index,
             potion_id = potion?.Id.Entry,
             name = potion?.Title.GetFormattedText(),
-            description = potion != null ? RawTextOrNull(() => potion.DynamicDescription) : null,
+            description = potion != null ? FormattedTextOrNull(() => potion.DynamicDescription) : null,
             rarity = potion?.Rarity.ToString(),
             occupied = potion != null,
             usage = potion?.Usage.ToString(),
@@ -176,6 +176,39 @@ internal static partial class GameStateService
             can_use = IsPotionUsable(currentScreen, combatState, player, potion, combatActionGate),
             can_discard = CanDiscardPotionsInCurrentScreen(currentScreen) && IsPotionDiscardable(player, potion)
         };
+    }
+
+    /// <summary>Formats a localized string so dynamic placeholders like {Damage}/{Heal}/{Rooms} resolve, falling back to raw text.</summary>
+    private static string? FormattedTextOrNull(Func<MegaCrit.Sts2.Core.Localization.LocString?> read)
+    {
+        MegaCrit.Sts2.Core.Localization.LocString? loc;
+        try
+        {
+            loc = read();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NullReferenceException or KeyNotFoundException or FormatException)
+        {
+            return null;
+        }
+
+        if (loc == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var formatted = loc.GetFormattedText();
+            if (!string.IsNullOrWhiteSpace(formatted))
+            {
+                return formatted;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NullReferenceException or KeyNotFoundException or FormatException)
+        {
+        }
+
+        return RawTextOrNull(() => loc);
     }
 
     private static DeckCardPayload BuildDeckCardPayload(CardModel card, int index)
