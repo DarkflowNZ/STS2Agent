@@ -502,9 +502,12 @@ internal static partial class GameStateService
                 amount = amount,
                 display_amount = displayAmount,
                 is_debuff = isDebuff,
-                description = power is SandpitPower
-                    ? SandpitSafetyPolicy.DescribeCountdown(amount)
-                    : SafeReadString(() => power.Description.GetFormattedText())
+                description = power switch
+                {
+                    SandpitPower => SandpitSafetyPolicy.DescribeCountdown(amount),
+                    ConstrictPower constrict => $"At the end of your turn, take {constrict.Amount} damage (blockable) while its source is alive.",
+                    _ => SafeReadString(() => power.Description.GetFormattedText())
+                }
             });
             index += 1;
         }

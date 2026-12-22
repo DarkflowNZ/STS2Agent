@@ -227,7 +227,10 @@ internal static class TurnPlanPolicy
         }
     }
 
-    internal static string? Diverged(JsonElement plan, JsonElement current)
+    internal static string? Diverged(JsonElement plan, JsonElement current) =>
+        Diverged(plan, current, expectedSelfDamage: 0);
+
+    internal static string? Diverged(JsonElement plan, JsonElement current, int expectedSelfDamage)
     {
         try
         {
@@ -267,7 +270,8 @@ internal static class TurnPlanPolicy
                 return TurnPlanStopReasons.NewCards;
             }
 
-            if (PlayerHp(plan) is { } before && PlayerHp(current) is { } after && after < before)
+            var allowedLoss = Math.Max(0, expectedSelfDamage);
+            if (PlayerHp(plan) is { } before && PlayerHp(current) is { } after && after < before - allowedLoss)
             {
                 return TurnPlanStopReasons.TookDamage;
             }
@@ -553,6 +557,49 @@ internal static class TurnPlanPolicy
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Returns the declared self-HP loss (<c>values[].HpLoss</c>) for a planned <c>play_card</c>
+    /// step, so cards like Breakthrough do not abort the remainder of a turn plan as unexpected
+    /// incoming damage. Returns 0 when unknown or not a self-damage card.
+    /// </summary>
+    internal static int ExpectedSelfHpLoss(JsonElement planState, PlanStep? step)
+    {
+        if (step == null || !string.Equals(step.Action, "play_card", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        foreach (var card in Hand(planState))
+        {
+            var matched = step.CardCid is { } cid
+                ? ReadUInt(card, "cid") == cid
+                : step.CardIndex is { } idx && ReadInt(card, "i") == idx;
+            if (!matched)
+            {
+                continue;
+            }
+
+            if (!card.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array)
+            {
+                return 0;
+            }
+
+            foreach (var entry in values.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.Object
+                    && string.Equals(ReadString(entry, "name"), "HpLoss", StringComparison.OrdinalIgnoreCase))
+                {
+                    var amount = ReadInt(entry, "preview") ?? ReadInt(entry, "base_value") ?? 0;
+                    return Math.Max(0, amount);
+                }
+            }
+
+            return 0;
+        }
+
+        return 0;
     }
 
     private static int? PlayerHp(JsonElement root)

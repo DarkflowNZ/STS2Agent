@@ -63,7 +63,7 @@ internal static class PromptStateDiet
     /// static system prompt, where it is paid for once per request instead of once per state read.
     /// </summary>
     public const string CardValueNote =
-        "Hand line and values.preview include live player modifiers such as Strength. Do not apply modifiers already reflected by preview again. Preview is not a guaranteed target hit: check target-specific Vulnerable, caps and block.";
+        "Hand line and values.preview include live player modifiers such as Strength. Do not apply modifiers already reflected by preview again. Trust hand[].vs and kill_options for final target hit damage: values.preview excludes target Vulnerable, caps and block.";
 
     private static readonly JsonSerializerOptions Compact = new()
     {

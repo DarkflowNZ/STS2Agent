@@ -46,6 +46,20 @@ internal static partial class GameStateService
         "AstralPulse", "DaggerSpray", "Maul", "Refract", "RipAndTear", "Thrash", "TwinStrike", "Uproar"
     };
 
+    /// <summary>
+    /// Verified single-hit attack cards with no repeat, X-cost, or computed hit count
+    /// (from <c>docs/game-knowledge/card-behaviors.md</c> and <c>cards.md</c>), keyed by class name.
+    /// Unknown cards still fail closed to <c>null</c>.
+    /// </summary>
+    private static readonly HashSet<string> LiteralOneHitCards = new(StringComparer.Ordinal)
+    {
+        "StrikeIronclad", "StrikeSilent", "StrikeDefect", "StrikeRegent", "StrikeNecrobinder", "StrikeFool",
+        "Anger", "AshenStrike", "Bash", "Bludgeon", "BodySlam", "Break", "Breakthrough", "Bully",
+        "Cinder", "Conflagration", "Feed", "Grapple", "Headbutt", "Hemokinesis", "HowlFromBeyond",
+        "IronWave", "Mangle", "MoltenFist", "PactsEnd", "PerfectedStrike", "Pillage", "PommelStrike",
+        "Rampage", "SetupStrike", "Stomp", "Thunderclap", "Unrelenting", "Uppercut"
+    };
+
     private static string? _combatMathKey;
     private static CombatMathFrame? _combatMathFrame;
     private static bool _combatMathFailureLogged;
@@ -84,6 +98,34 @@ internal static partial class GameStateService
         {
             return null;
         }
+    }
+
+    private static string FormatPowerRuleNote(string? powerId) => powerId switch
+    {
+        "VULNERABLE_POWER" => " [stacks=turns, always 1.5x]",
+        "WEAK_POWER" => " [stacks=turns, always 0.75x]",
+        "FRAIL_POWER" => " [stacks=turns, always 0.75x block]",
+        _ => string.Empty
+    };
+
+    private static string? ResolveCombatRoomType(MegaCrit.Sts2.Core.Runs.RunState? runState) => runState?.CurrentRoom?.RoomType switch
+    {
+        MegaCrit.Sts2.Core.Rooms.RoomType.Boss => "Boss",
+        MegaCrit.Sts2.Core.Rooms.RoomType.Elite => "Elite",
+        MegaCrit.Sts2.Core.Rooms.RoomType.Monster => "Normal",
+        _ => null
+    };
+
+    private static string? BuildCalculatedDamageNote(string? cardId, CardDynamicValuePayload[] dynamicValues)
+    {
+        if (!dynamicValues.Any(value => string.Equals(value.name, "CalculatedDamage", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        return string.Equals(cardId, "BODY_SLAM", StringComparison.Ordinal)
+            ? "Body Slam deals current Block + live Strength/modifiers (ExtraDamage=1 is the per-Block multiplier, NOT flat bonus damage; re-evaluates after Block cards)."
+            : "CalculatedDamage = CalculationBase + ExtraDamage * scaling stat + live player modifiers (ExtraDamage is a per-stack multiplier, not flat bonus damage).";
     }
 
     private static bool CombatMathEnabled()
@@ -231,7 +273,8 @@ internal static partial class GameStateService
             enemy.is_hittable,
             enemy.intents
                 .Select(intent => new IntentMath(Math.Max(0, intent.total_damage.GetValueOrDefault()), Math.Max(0, intent.hits.GetValueOrDefault()), null))
-                .ToArray())).ToArray();
+                .ToArray(),
+            enemy.powers.Any(power => string.Equals(power.power_id, "VULNERABLE_POWER", StringComparison.Ordinal)))).ToArray();
 
         var vsByHand = new Dictionary<int, object[]>();
         var cards = new List<CardMath>();
@@ -278,7 +321,8 @@ internal static partial class GameStateService
                 known,
                 card.star_costs_x ? 0 : Math.Max(0, card.star_cost),
                 card.star_costs_x,
-                arrowCost));
+                arrowCost,
+                string.Equals(card.card_id, "COLOSSUS", StringComparison.Ordinal)));
         }
 
         var (orbBlock, orbDamage) = ReadEndOfTurnOrbEffects(combatState, localPlayer);
@@ -287,6 +331,9 @@ internal static partial class GameStateService
             : ReadEndOfTurnSelfDamage(playerCreature);
         var availableArrows = combat.player.arrows.Count(arrow => arrow.available);
         var canPayExcessEnergyWithStars = localPlayer != null && SafeReadExcessEnergyWithStars(combatState, localPlayer);
+        int? maxCardsPlayable = combat.player.powers.Any(power => string.Equals(power.power_id, "RINGING_POWER", StringComparison.Ordinal))
+            ? Math.Max(0, 1 - combat.player.cards_played_this_turn)
+            : null;
         var input = new CombatMathInput(
             combat.player.current_hp,
             combat.player.block,
@@ -299,10 +346,12 @@ internal static partial class GameStateService
             orbBlock,
             orbDamage,
             canPayExcessEnergyWithStars,
-            blockableSelfDamage);
+            blockableSelfDamage,
+            maxCardsPlayable);
         var threat = CombatMathPolicy.Threat(input);
         var kills = CombatMathPolicy.KillOptions(input);
         var block = CombatMathPolicy.MaxBlock(input);
+        var damageReduction = CombatMathPolicy.DamageReductionOptions(input);
 
         return new CombatMathFrame(new
         {
@@ -319,6 +368,19 @@ internal static partial class GameStateService
             end_of_turn_orb_damage = threat.EndOfTurnOrbDamage,
             per_enemy = threat.PerEnemy.Select(enemy => new { i = enemy.Index, incoming = enemy.Incoming, hits = enemy.Hits }).ToArray(),
             max_block = new { block = block.Block, energy = block.Energy, stars = block.Stars, arrows = block.Arrows, cids = block.CardCids, cards = block.CardIndices },
+            damage_reduction = damageReduction.Count == 0
+                ? null
+                : damageReduction.Select(option => new
+                {
+                    cid = option.CardCid,
+                    card = option.CardIndex,
+                    block = option.Block,
+                    damage_prevented = option.DamagePrevented,
+                    incoming_after = option.IncomingAfter,
+                    unblocked_after = option.UnblockedAfter,
+                    hp_after = option.HpAfter,
+                    survives = option.Survives
+                }).ToArray(),
             kill_options = kills.Select(option => new
             {
                 enemy = option.EnemyIndex,
@@ -449,9 +511,8 @@ internal static partial class GameStateService
         }
 
         // No generic one-hit assumption: card play code may compute repetitions without exposing
-        // a variable. Only the inspected basic Strike implementations and Bash are known single hits.
-        return card.GetType().Name is "StrikeIronclad" or "StrikeSilent" or "StrikeDefect"
-            or "StrikeRegent" or "StrikeNecrobinder" or "StrikeFool" or "Bash" ? 1 : null;
+        // a variable. Only verified single-hit implementations are allowlisted.
+        return LiteralOneHitCards.Contains(card.GetType().Name) ? 1 : null;
     }
 
     /// <summary>Cards whose hit count is computed or gated in their play code from live conditions.</summary>

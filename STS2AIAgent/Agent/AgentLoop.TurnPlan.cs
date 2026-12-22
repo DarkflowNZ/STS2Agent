@@ -74,6 +74,7 @@ internal sealed partial class AgentLoop
             if (!baselineRoot.TryGetProperty("screen", out var screen) || screen.GetString() != "COMBAT")
                 return Receipt(TurnPlanStopReasons.IllegalAction);
 
+            var expectedSelfDamage = TurnPlanPolicy.ExpectedSelfHpLoss(baselineRoot, plan.First);
             foreach (var step in plan.Then)
             {
                 token.ThrowIfCancellationRequested();
@@ -96,7 +97,7 @@ internal sealed partial class AgentLoop
                     break;
                 }
 
-                if (TurnPlanPolicy.Diverged(baselineRoot, currentDoc.RootElement) is { } diverged)
+                if (TurnPlanPolicy.Diverged(baselineRoot, currentDoc.RootElement, expectedSelfDamage) is { } diverged)
                 {
                     stop = diverged;
                     break;
@@ -159,6 +160,7 @@ internal sealed partial class AgentLoop
                 lastFingerprint = outcome.Fingerprint;
                 lastUnsettled = outcome.Unsettled;
                 steps.Add(new PlanStepReceipt(lastAction!, step.Reason, outcome.Fingerprint));
+                expectedSelfDamage += TurnPlanPolicy.ExpectedSelfHpLoss(baselineRoot, step);
                 if (outcome.Unsettled)
                 {
                     stop = TurnPlanStopReasons.Unsettled;

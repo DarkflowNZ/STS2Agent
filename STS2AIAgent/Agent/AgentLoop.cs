@@ -13,6 +13,10 @@ internal sealed partial class AgentLoop
     /// <summary>The one-line nudge after a reply that explained instead of acting.</summary>
     internal const string ActNowNudge =
         "You replied without calling a tool. Call the act tool now with one action from available_actions in the latest state and the index fields it needs. Do not explain first.";
+
+    /// <summary>The concise nudge appended on the retry after reasoning exhausted the output budget.</summary>
+    internal const string ReasoningBudgetRetryNudge =
+        "Your previous attempt ran out of output tokens while thinking before calling act. Keep reasoning brief and do not re-derive numbers already given in hand[].vs or enemy/player powers (each power line explicitly marks active status and stacks). Choose the best legal action from available_actions and call act directly with a one-sentence reason.";
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = null,

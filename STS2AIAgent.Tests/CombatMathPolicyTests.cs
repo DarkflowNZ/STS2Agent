@@ -302,4 +302,63 @@ internal static class CombatMathPolicyTests
         Assert.Equal((uint?)1005, maxBlock.CardCids[2]);
         Assert.Equal((uint?)1008, maxBlock.CardCids[3]);
     }
+
+    public static void MaxCardsPlayable_RestrictsKillOptionsAndMaxBlock()
+    {
+        // Mirrors T89 under Ringing (1 card left): Defend (5) + Colossus (4) cannot both be played.
+        var enemy = new EnemyMath(0, Hp: 15, Block: 0, Alive: true, Hittable: true, Intents: new[] { new IntentMath(18, 1, null) }, IsVulnerable: true);
+        var hand = new[]
+        {
+            new CardMath(0, 3, 1, false, true, 5, Array.Empty<CardVsEnemy>()),
+            new CardMath(1, 9, 1, false, true, 4, Array.Empty<CardVsEnemy>(), HalvesDamageFromVulnerable: true),
+            new CardMath(2, 5, 1, false, true, 0, new[] { new CardVsEnemy(0, 10, false) }),
+            new CardMath(3, 10, 0, false, true, 0, new[] { new CardVsEnemy(0, 10, false) }),
+        };
+        var input = new CombatMathInput(6, 0, 3, 0, new[] { enemy }, hand, MaxCardsPlayable: 1);
+
+        var maxBlock = CombatMathPolicy.MaxBlock(input);
+        Assert.Equal(5, maxBlock.Block);
+        Assert.Equal(1, maxBlock.CardIndices.Count);
+        Assert.Equal((uint?)3, maxBlock.CardCids[0]);
+
+        var kill = CombatMathPolicy.KillOptions(input)[0];
+        Assert.False(kill.Killable, "Cannot combine two 10-damage attacks when Ringing allows only 1 card.");
+        Assert.Equal(10, kill.Damage);
+
+        var noneLeft = input with { MaxCardsPlayable = 0 };
+        Assert.Equal(0, CombatMathPolicy.MaxBlock(noneLeft).Block);
+        Assert.False(CombatMathPolicy.KillOptions(noneLeft)[0].Killable);
+    }
+
+    public static void DamageReductionOptions_ProjectsColossusSurvivalAgainstVulnerableEnemy()
+    {
+        // Mirrors T89: 6 HP, 0 Block, Vulnerable Ceremonial Beast attacking for 18.
+        // Colossus gives 4 Block and halves 18 -> 9, leaving 5 unblocked -> survives at 1 HP.
+        var enemy = new EnemyMath(0, Hp: 51, Block: 0, Alive: true, Hittable: true, Intents: new[] { new IntentMath(18, 1, null) }, IsVulnerable: true);
+        var hand = new[]
+        {
+            new CardMath(0, 3, 1, false, true, 5, Array.Empty<CardVsEnemy>()),
+            new CardMath(1, 9, 1, false, true, 4, Array.Empty<CardVsEnemy>(), HalvesDamageFromVulnerable: true),
+        };
+        var options = CombatMathPolicy.DamageReductionOptions(new CombatMathInput(6, 0, 3, 0, new[] { enemy }, hand, MaxCardsPlayable: 1));
+        Assert.Equal(1, options.Count);
+        Assert.Equal((uint?)9, options[0].CardCid);
+        Assert.Equal(4, options[0].Block);
+        Assert.Equal(9, options[0].DamagePrevented);
+        Assert.Equal(9, options[0].IncomingAfter);
+        Assert.Equal(5, options[0].UnblockedAfter);
+        Assert.Equal(1, options[0].HpAfter);
+        Assert.True(options[0].Survives);
+
+        // Conservative rounding on odd damage (15 -> ceil(15/2)=8 remaining, 7 prevented).
+        var oddEnemy = enemy with { Intents = new[] { new IntentMath(15, 1, null) } };
+        var odd = CombatMathPolicy.DamageReductionOptions(new CombatMathInput(6, 0, 3, 0, new[] { oddEnemy }, hand, MaxCardsPlayable: 1));
+        Assert.Equal(7, odd[0].DamagePrevented);
+        Assert.Equal(8, odd[0].IncomingAfter);
+
+        // Non-vulnerable enemy or 0 cards playable produces no reduction options.
+        var notVuln = enemy with { IsVulnerable = false };
+        Assert.Equal(0, CombatMathPolicy.DamageReductionOptions(new CombatMathInput(6, 0, 3, 0, new[] { notVuln }, hand, MaxCardsPlayable: 1)).Count);
+        Assert.Equal(0, CombatMathPolicy.DamageReductionOptions(new CombatMathInput(6, 0, 3, 0, new[] { enemy }, hand, MaxCardsPlayable: 0)).Count);
+    }
 }

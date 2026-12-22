@@ -689,6 +689,7 @@ internal static class TestRunner
         yield return ("Context.CompatibilityRetry", AgentLoopTests.ContextHttpCompatibilityRetriesAreCountedAndBounded);
         yield return ("Context.ProviderRefusal", AgentLoopTests.ContextProviderRefusalIsNotRetried);
         yield return ("AgentLoop.ReasoningBudget", AgentLoopTests.PlayOnce_MarksReasoningBudgetExhaustionForRecovery);
+        yield return ("AgentLoop.ReasoningBudgetRetryNudge", AgentLoopTests.PlayOnce_AddsReasoningBudgetRetryNudgeAfterExhaustion);
         yield return ("AgentLoop.ToolStreamDemotion", AgentLoopTests.PlayOnce_DemotesToollessStreamToNonStreamingOnce);
         yield return ("AgentLoop.TruncatedActStreamDemotion", AgentLoopTests.PlayOnce_DemotesTruncatedActStreamToNonStreamingOnce);
         yield return ("AgentLoop.SilentStreamDemotesOnce", AgentLoopTests.PlayOnce_SilentStreamDemotesOnce);
@@ -1207,11 +1208,14 @@ internal static class TestRunner
         yield return ("Phase4Ux.SpectatorDwellIntercept", Phase4ExperienceUxTests.SpectatorDwellInterceptCancelsBeforeDispatch);
         yield return ("Phase4Ux.TurnPlanTailAutoEndTurn", Phase4ExperienceUxTests.TurnPlanTailAutoEndsTurnOnlyWhenSafeAndNoMovesLeft);
         yield return ("CombatMath.BitmaskTenCardStress", () => Task.Run(CombatMathPolicyTests.BitmaskSearch_TenCardStressAndTieBreaking));
+        yield return ("CombatMath.MaxCardsPlayableRinging", () => Task.Run(CombatMathPolicyTests.MaxCardsPlayable_RestrictsKillOptionsAndMaxBlock));
+        yield return ("CombatMath.DamageReductionColossus", () => Task.Run(CombatMathPolicyTests.DamageReductionOptions_ProjectsColossusSurvivalAgainstVulnerableEnemy));
         yield return ("AgentLoop.DemoteToReplyJsonStripsTools", AgentLoopTests.DemoteToReplyJson_AfterReadToolRound_StripsToolRoleAndToolCalls);
         yield return ("AgentLoop.UintCardCidAboveIntMax", AgentLoopTests.PlayCard_UintCardCidAboveIntMax_ResolvesCleanly);
         yield return ("ContextBudget.EvictsCompactionBeforeJournalDigest", () => Task.Run(ContextCompactionTests.ContextBudget_EvictsCompactionBeforeRunJournalDigest));
         yield return ("Diagnostics.RedactJsonEscapedSecrets", () => Task.Run(ReviewFixTests.Redact_MasksJsonEscapedApiKeyAndBearerToken));
         yield return ("TurnPlan.OutOfRangeCidAndIndexRejected", () => Task.Run(TurnPlanVectorTests.TurnPlan_OutOfRangeCidAndIndexRejected));
+        yield return ("TurnPlan.ExpectedSelfHpLossAllowsDeclaredCostOnly", () => Task.Run(TurnPlanVectorTests.TurnPlan_ExpectedSelfHpLossAllowsDeclaredCostOnly));
         yield return ("LlmClient.MidStreamIoExceptionRedacted", OpenAiCompatibleClientTests.CompleteAsync_MidStreamIoException_WrappedAsRedactedLlmException);
         yield return ("LlmClient.HtmlOkBodyWrapped", OpenAiCompatibleClientTests.CompleteAsync_HtmlOkBody_WrappedAsLlmException);
         yield return ("LlmClient.ContentArrayInvalidPartsIgnored", () => Task.Run(OpenAiCompatibleClientTests.ParseCompletion_NonObjectAndNonStringContentParts_IgnoredSafely));
@@ -1232,6 +1236,7 @@ internal static class TestRunner
         yield return ("ExchangeLog.DeduplicatesStaticPromptsPrefixesToolsAndResetsOnRotate", ExchangeLogTests.ExchangeLog_DeduplicatesStaticPromptsPrefixesToolsAndResetsOnRotate);
         yield return ("ExchangeLog.FormatToolSummary", ExchangeLogTests.FormatToolSummary_FormatsOkAndRedactedError);
         yield return ("ExchangeLog.RecordsPlanStepsAndStopReasonWhenPresent", ExchangeLogTests.ExchangeLog_RecordsPlanStepsAndStopReasonWhenPresent);
+        yield return ("ExchangeLog.RecordsFinishReasonWhenPresent", ExchangeLogTests.ExchangeLog_RecordsFinishReasonWhenPresent);
         yield return ("Advisor.ScoreWeightsLoadsAll15Keys", () => Task.Run(AdvisorTests.ScoreWeights_LoadsAll15TranslatedKeys));
         yield return ("Advisor.BundledModelsLoad", () => Task.Run(AdvisorTests.BundledModels_LoadAndProduceValidPredictions));
         yield return ("Advisor.TakeSkipModelFrame", () => Task.Run(AdvisorTests.TakeSkipModel_UsesNormalizedFrameAndReturnsExpectedSign));

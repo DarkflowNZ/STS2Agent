@@ -214,7 +214,8 @@ internal static class GameStateServiceRelocationContractTests
         // WP-2 (O-06): reads AbstractModel.Id.Entry directly instead of reflection.
         ["GetModelIdEntry"] = ("STS2AIAgent/Game/GameStateService.cs", "bdf8218142332dd0b5083b7549983086e473735a884592ff2391f59a1d558adf"),
         ["BuildEnemyPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "61cf445651f34aa4415d3861c84c2fbf8aebb6de39f790eb3456cded6735b6f6"),
-        ["BuildCreaturePowerPayloads"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "125f19a815ca7f18402d59d72f717080fefb159268277c7121c3e711dd2ffaa1"),
+        // Updated 2026-12-22: formats ConstrictPower description using live constrict.Amount instead of stale localized "1".
+        ["BuildCreaturePowerPayloads"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "e8b838cafb49eb9ed8f81f6c757fbbe2f07bec5905dcf4c07a009861da38e63e"),
         ["PlayerSpawnsPets"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "5998f0868d8fcb58cfa48018370e63151a60e61477a5b0b22f05d128b02cd257"),
         ["BuildCombatPetPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "a0b7fbc1030e1b4d2af45d2268459ea67a871937d4f9e62043fed644263d50f1"),
         ["BuildEnemyIntentPayloads"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "a3fd437bf64cd5e3f6fee92d0186cfeeb5cf313a8414a760365eb5e51ad669cb"),

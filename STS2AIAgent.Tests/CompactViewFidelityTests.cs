@@ -37,9 +37,16 @@ internal static class CompactViewFidelityTests
         Assert.Contains("powers", ClassBody(source, "internal sealed class CombatPlayerPayload"), StringComparison.Ordinal);
         Assert.Contains("powers", ClassBody(source, "internal sealed class CombatEnemyPayload"), StringComparison.Ordinal);
 
-        // Compact stays a short line built from the raw power identity and amount.
+        // Compact stays a short line built from the raw power identity and amount, explicitly labeled
+        // active with stacks and normalized to strip BBCode markup.
         Assert.Contains("power.power_id", powerLine, StringComparison.Ordinal);
         Assert.Contains("power.amount", powerLine, StringComparison.Ordinal);
+        Assert.Contains("active,stacks=", powerLine, StringComparison.Ordinal);
+        Assert.Contains("FormatPowerRuleNote(power.power_id)", powerLine, StringComparison.Ordinal);
+        Assert.Contains("CardRulesTextNormalizer.Normalize(power.description)", powerLine, StringComparison.Ordinal);
+        Assert.Contains("room_type=ResolveCombatRoomType(runState)", compactCombat, StringComparison.Ordinal);
+        Assert.Contains("calc_note=BuildCalculatedDamageNote(", Body(source, "BuildAgentHandCardPayload"), StringComparison.Ordinal);
+        Assert.Contains("ConstrictPowerconstrict=>", Body(source, "BuildCreaturePowerPayloads"), StringComparison.Ordinal);
         Assert.False(
             compactCombat.Contains("is_debuff", StringComparison.Ordinal),
             "compact powers must stay short lines, not the raw power objects");

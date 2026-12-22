@@ -47,7 +47,8 @@ internal sealed record ExchangeRound(
     string? assistant_text,
     IReadOnlyList<ExchangeToolCall> tool_calls,
     ExchangeUsage? usage,
-    string? error);
+    string? error,
+    string? finish_reason = null);
 
 /// <summary>One executed step of a whole-turn plan recorded in the exchange log.</summary>
 internal sealed record ExchangePlanStep(string action, string? reason);
@@ -142,7 +143,8 @@ internal sealed class ExchangeLog
         string? assistant_text,
         IReadOnlyList<CompactExchangeToolCall>? tool_calls,
         CompactExchangeUsage? usage,
-        string? error);
+        string? error,
+        string? finish_reason = null);
 
     private sealed record CompactExchangeRecord(
         string turn_id,
@@ -357,7 +359,8 @@ internal sealed class ExchangeLog
                 round.assistant_text,
                 compactToolCalls,
                 CompactUsage(round.usage),
-                round.error));
+                round.error,
+                round.finish_reason));
 
             previousRoundMessages = round.request_messages;
         }
@@ -652,7 +655,8 @@ internal sealed class ExchangeLog
         reasoning = Redact(round.reasoning),
         assistant_text = Redact(round.assistant_text),
         tool_calls = round.tool_calls.Select(RedactToolCall).ToArray(),
-        error = Redact(round.error)
+        error = Redact(round.error),
+        finish_reason = Redact(round.finish_reason)
     };
 
     private static ExchangeMessage RedactMessage(ExchangeMessage message) => message with

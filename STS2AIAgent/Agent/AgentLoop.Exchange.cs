@@ -97,7 +97,8 @@ internal sealed partial class AgentLoop
                 completion?.Content,
                 _roundToolCalls.ToArray(),
                 ToExchangeUsage(completion?.Usage),
-                error));
+                error,
+                completion?.FinishReason));
         }
 
         public ExchangeRecord Build(

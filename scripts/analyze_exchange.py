@@ -249,6 +249,8 @@ def analyze(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "total_tokens": t_tt,
                 "acted": acted,
                 "outcome": outcome,
+                "plan_stop_reason": rec.get("plan_stop_reason"),
+                "finish_reasons": [r.get("finish_reason") for r in rounds if r.get("finish_reason")],
                 "calls": calls,
                 "req_state": req_state,
                 "raw_rounds": rounds,
@@ -478,10 +480,16 @@ def format_report(
                 + (f"({c['args'].get('action')})[{c['status']}]" if c["name"] == "act" else f"[{c['status']}]")
                 for c in t["calls"]
             )
+            extra = []
+            if t.get("plan_stop_reason") and t["plan_stop_reason"] != "completed":
+                extra.append(f"plan={t['plan_stop_reason']}")
+            if t.get("finish_reasons") and any(fr != "tool_calls" and fr != "stop" for fr in t["finish_reasons"]):
+                extra.append(f"fr={','.join(t['finish_reasons'])}")
+            extra_str = (" " + " ".join(extra)) if extra else ""
             out.append(
                 f"T{t['turn']:02d} F{str(t['floor']):>2} {t['screen']:<14} HP={str(t['hp']):<6} G={str(t['gold']):<3} "
                 f"cT={str(t['combat_turn']):<4} r={t['rounds']} {t['latency_ms']:>5}ms tok={t['prompt_tokens']}+{t['completion_tokens']} "
-                f"acted={t['acted']} ({t['outcome']}) :: {c_str}"
+                f"acted={t['acted']} ({t['outcome']}){extra_str} :: {c_str}"
             )
 
     if show_decisions:

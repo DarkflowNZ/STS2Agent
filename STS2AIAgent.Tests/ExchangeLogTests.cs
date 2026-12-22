@@ -313,4 +313,49 @@ internal static class ExchangeLogTests
 
         return Task.CompletedTask;
     }
+
+    public static Task ExchangeLog_RecordsFinishReasonWhenPresent()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "sts2-exchange-fr-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var log = new ExchangeLog(tempDir, capacity: 10, maxFileBytes: 10 * 1024);
+            log.Record(new ExchangeRecord(
+                "turn_no_fr", "run_fr", "2026-12-22T00:00:00Z", "agent_loop", "gemma-test",
+                "play_card", "completed", null, null, 1, 10,
+                new[]
+                {
+                    new ExchangeRound(1, "streamed_tools", false, 100, Array.Empty<ExchangeMessage>(), null, null, "ok", Array.Empty<ExchangeToolCall>(), null, null)
+                }));
+            log.Record(new ExchangeRecord(
+                "turn_len", "run_fr", "2026-12-22T00:00:01Z", "agent_loop", "gemma-test",
+                null, null, "empty", null, 1, 3072,
+                new[]
+                {
+                    new ExchangeRound(1, "streamed_tools", false, 25000, Array.Empty<ExchangeMessage>(), null, "thinking...", "", Array.Empty<ExchangeToolCall>(), null, "empty", "length")
+                }));
+
+            var lines = File.ReadAllLines(log.FilePathFor("run_fr"));
+            Assert.Equal(2, lines.Length);
+
+            using (var doc0 = JsonDocument.Parse(lines[0]))
+            {
+                Assert.False(doc0.RootElement.GetProperty("rounds")[0].TryGetProperty("finish_reason", out _));
+            }
+
+            using (var doc1 = JsonDocument.Parse(lines[1]))
+            {
+                Assert.Equal("length", doc1.RootElement.GetProperty("rounds")[0].GetProperty("finish_reason").GetString());
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
 }

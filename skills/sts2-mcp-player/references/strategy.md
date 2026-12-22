@@ -77,11 +77,11 @@ The grades are derived offline from the decompiled event sources into `docs/game
 
 ## Potions: when to drink
 
-Read `run.potions[]` (`usable`, `target`, `targets`); targeting rules are in `screen-playbooks.md`.
+Read `run.potions[]` (`usable`, `target`, `targets`) and `combat.room_type` (`Boss`, `Elite`, `Normal`); targeting rules are in `screen-playbooks.md`.
 
-1. **Spend potions when they matter:** on the boss, a low-HP `Elite`, or a fight being lost—unspent potions at run end are wasted.
-2. **Time `CombatOnly` potions** against `combat.enemies[].intents[]`: drink block/damage potions before heavy hits, not on quiet turns.
-3. **Save healing potions** below ~80% of `run.hp`; `AnyTime` potions can wait for a real fight.
+1. **Spend potions proactively in high-stakes fights:** on `Boss` fights and dangerous `Elite` fights, drink scaling/combat buffs (e.g. Strength, Dexterity, Focus, Energy) on **turn 1–2** so they compound across the whole fight—do not hold them until HP is critical or "being lost." Unspent potions at run end are wasted.
+2. **Time defensive/burst `CombatOnly` potions** against `combat.enemies[].intents[]`: drink block/weak potions before heavy hits and damage potions when they shorten the fight or secure a kill.
+3. **Save healing potions** for below ~80% of `run.hp` (or lethal danger); `AnyTime` potions can wait for a real fight.
 4. **Wait for fresh state** before drinking the same slot again if the previous drink is still settling.
 5. **In co-op**, target `players`-scoped potions on the teammate with the lowest `current_hp`.
 

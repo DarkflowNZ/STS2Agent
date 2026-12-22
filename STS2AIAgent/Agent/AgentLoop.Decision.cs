@@ -136,6 +136,7 @@ internal sealed partial class AgentLoop
     private bool _lastPlayFailed;
     private bool _lastPlayTookNoAction;
     private int _consecutiveUnsettled;
+    private int _consecutiveReasoningBudgetExhausted;
     private readonly PlayStateSplitCache _stateSplitCache = new();
     internal DecisionPacingGate PacingGate { get; init; } = new();
 
@@ -287,6 +288,10 @@ internal sealed partial class AgentLoop
             messages.Add(LlmMessage.User(plans && string.Equals(screen, "COMBAT", StringComparison.OrdinalIgnoreCase)
                 ? PlayPrompt.ActNowInstruction + " " + PlayPrompt.PlanTurnInstruction
                 : PlayPrompt.ActNowInstruction, part: ContextPart.Guidance));
+            if (_consecutiveReasoningBudgetExhausted > 0)
+            {
+                messages.Add(LlmMessage.User(ReasoningBudgetRetryNudge, part: ContextPart.Guidance));
+            }
             AppendJsonActFallbackIfNeeded(messages, resolved, allowAct: true);
 
             handedToCompletion = true;
@@ -312,6 +317,9 @@ internal sealed partial class AgentLoop
             _lastPlayFailed = result.Error != null;
             _lastPlayTookNoAction = result.Acted == null;
             _consecutiveUnsettled = result.ExecutedUnsettled ? _consecutiveUnsettled + 1 : 0;
+            _consecutiveReasoningBudgetExhausted = result.ReasoningBudgetExhausted
+                ? _consecutiveReasoningBudgetExhausted + 1
+                : 0;
             return WithJevReceipt(result, pending);
         }
         catch (NonCombatOnlyYieldException ex)

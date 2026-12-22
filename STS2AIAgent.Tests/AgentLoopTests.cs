@@ -1927,6 +1927,37 @@ internal static class AgentLoopTests
         Assert.Equal(1, result.RequestsSpent);
     }
 
+    public static async Task PlayOnce_AddsReasoningBudgetRetryNudgeAfterExhaustion()
+    {
+        var factory = new ScriptedClientFactory(new[]
+        {
+            new LlmCompletion { Content = "", Reasoning = "Looping on Vulnerable...", FinishReason = "length" },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "c1", Name = "act", ArgumentsJson = "{\"action\":\"end_turn\",\"reason\":\"done\"}" } },
+                FinishReason = "tool_calls"
+            },
+            new LlmCompletion
+            {
+                ToolCalls = new[] { new LlmToolCall { Id = "c2", Name = "act", ArgumentsJson = "{\"action\":\"end_turn\",\"reason\":\"done\"}" } },
+                FinishReason = "tool_calls"
+            }
+        });
+        var loop = new AgentLoop(new FakeBridge(), factory, AgentSettings.CreateDefault);
+
+        var first = await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.True(first.ReasoningBudgetExhausted);
+        Assert.False(factory.Requests[0].Messages.Any(m => m.Content == AgentLoop.ReasoningBudgetRetryNudge));
+
+        var second = await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("end_turn", second.Acted);
+        Assert.True(factory.Requests[1].Messages.Any(m => m.Content == AgentLoop.ReasoningBudgetRetryNudge));
+
+        var third = await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("end_turn", third.Acted);
+        Assert.False(factory.Requests[2].Messages.Any(m => m.Content == AgentLoop.ReasoningBudgetRetryNudge));
+    }
+
     /// <summary>
     /// Prose instead of a tool call is answered with a one-line nudge on the same (streamed)
     /// conversation, not a whole non-streaming re-send. Changed 2026-10-28 (W6): the old demotion

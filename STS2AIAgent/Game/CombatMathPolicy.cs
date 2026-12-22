@@ -3,7 +3,7 @@ namespace STS2AIAgent.Game;
 /// <summary>One enemy intent: <see cref="TotalDamage"/> already multiplies per-hit damage by hits.</summary>
 internal sealed record IntentMath(int TotalDamage, int Hits, bool? Unblockable);
 
-internal sealed record EnemyMath(int Index, int Hp, int Block, bool Alive, bool Hittable, IReadOnlyList<IntentMath> Intents);
+internal sealed record EnemyMath(int Index, int Hp, int Block, bool Alive, bool Hittable, IReadOnlyList<IntentMath> Intents, bool IsVulnerable = false);
 
 /// <summary>The exact total damage (all hits) one card deals to one enemy, from the game's preview.</summary>
 internal sealed record CardVsEnemy(int EnemyIndex, int Damage, bool IgnoresBlock);
@@ -19,7 +19,8 @@ internal sealed record CardMath(
     IReadOnlyList<CardVsEnemy> Vs,
     int StarCost = 0,
     bool StarCostsX = false,
-    int ArrowCost = 0);
+    int ArrowCost = 0,
+    bool HalvesDamageFromVulnerable = false);
 
 internal sealed record CombatMathInput(
     int PlayerHp,
@@ -33,7 +34,8 @@ internal sealed record CombatMathInput(
     int EndOfTurnOrbBlock = 0,
     int EndOfTurnOrbDamage = 0,
     bool CanPayExcessEnergyWithStars = false,
-    int EndOfTurnBlockableSelfDamage = 0);
+    int EndOfTurnBlockableSelfDamage = 0,
+    int? MaxCardsPlayable = null);
 
 internal sealed record EnemyThreat(int Index, int Incoming, int Hits);
 
@@ -74,6 +76,20 @@ internal sealed record BlockPlan(
     IReadOnlyList<uint?> CardCids,
     int Stars = 0,
     int Arrows = 0);
+
+/// <summary>
+/// Conservative single-card mitigation projection for cards that halve incoming damage from
+/// Vulnerable enemies (e.g. Colossus), which pure Block sums would otherwise hide.
+/// </summary>
+internal sealed record DamageReductionOption(
+    int CardIndex,
+    uint? CardCid,
+    int Block,
+    int DamagePrevented,
+    int IncomingAfter,
+    int UnblockedAfter,
+    int HpAfter,
+    bool Survives);
 
 /// <summary>
 /// The combat arithmetic models get wrong: how much is coming, how much block is still needed, which
@@ -237,6 +253,7 @@ internal static class CombatMathPolicy
                 if (!TryComputeMaskCost(
                     mask, count, energyCosts, costsX, starCosts, starCostsX, arrowCosts,
                     availableEnergy, availableStars, availableArrows, input.CanPayExcessEnergyWithStars,
+                    input.MaxCardsPlayable,
                     out var cardCount, out var energy, out var stars, out var arrows))
                 {
                     continue;
@@ -341,6 +358,7 @@ internal static class CombatMathPolicy
             if (!TryComputeMaskCost(
                 mask, count, energyCosts, costsX, starCosts, starCostsX, arrowCosts,
                 availableEnergy, availableStars, availableArrows, input.CanPayExcessEnergyWithStars,
+                input.MaxCardsPlayable,
                 out var cardCount, out var energy, out var stars, out var arrows))
             {
                 continue;
@@ -384,6 +402,83 @@ internal static class CombatMathPolicy
         return new BlockPlan(bestBlock, bestEnergy, bestIndices, bestCids, bestStars, bestArrows);
     }
 
+    public static IReadOnlyList<DamageReductionOption> DamageReductionOptions(CombatMathInput input)
+    {
+        if (input.MaxCardsPlayable is <= 0)
+        {
+            return Array.Empty<DamageReductionOption>();
+        }
+
+        var threatened = Threat(input);
+        var reducedFromVulnerable = 0;
+        foreach (var enemy in input.Enemies)
+        {
+            if (!enemy.Alive || !enemy.IsVulnerable)
+            {
+                continue;
+            }
+
+            foreach (var intent in enemy.Intents)
+            {
+                var damage = Math.Max(0, intent.TotalDamage);
+                if (damage <= 0 || intent.Unblockable == true)
+                {
+                    continue;
+                }
+
+                // Conservative: round remaining damage up so we never overestimate survival.
+                var remaining = (damage + 1) / 2;
+                reducedFromVulnerable += damage - remaining;
+            }
+        }
+
+        if (reducedFromVulnerable <= 0)
+        {
+            return Array.Empty<DamageReductionOption>();
+        }
+
+        var options = new List<DamageReductionOption>();
+        var availableEnergy = Math.Max(0, input.Energy);
+        var availableStars = Math.Max(0, input.Stars);
+        var availableArrows = Math.Max(0, input.AvailableArrows);
+        var blockableSelf = Math.Max(0, input.EndOfTurnBlockableSelfDamage);
+        var unblockableSelf = Math.Max(0, input.EndOfTurnSelfDamage);
+        var existingUnblockable = threatened.IncomingUnblockable.GetValueOrDefault();
+        var orbBlock = Math.Max(0, input.EndOfTurnOrbBlock);
+
+        foreach (var card in Candidates(input))
+        {
+            if (!card.HalvesDamageFromVulnerable)
+            {
+                continue;
+            }
+
+            var energyCost = card.CostsX ? availableEnergy : card.EnergyCost.GetValueOrDefault();
+            var starCost = card.StarCostsX ? availableStars : Math.Max(0, card.StarCost);
+            if (energyCost > availableEnergy || starCost > availableStars || card.ArrowCost > availableArrows)
+            {
+                continue;
+            }
+
+            var incomingAfter = Math.Max(0, threatened.Incoming - reducedFromVulnerable);
+            var totalBlock = Math.Max(0, input.PlayerBlock) + orbBlock + Math.Max(0, card.Block);
+            var blockableAfter = Math.Max(0, incomingAfter - existingUnblockable) + blockableSelf;
+            var unblockedAfter = Math.Max(0, blockableAfter - totalBlock) + existingUnblockable;
+            var hpAfter = input.PlayerHp - unblockedAfter - unblockableSelf;
+            options.Add(new DamageReductionOption(
+                card.Index,
+                card.Cid,
+                Math.Max(0, card.Block),
+                reducedFromVulnerable,
+                incomingAfter,
+                unblockedAfter,
+                hpAfter,
+                hpAfter > 0));
+        }
+
+        return options;
+    }
+
     private static List<CardMath> Candidates(CombatMathInput input) => input.Hand
         .Where(card => card.Playable && (card.CostsX || card.EnergyCost is >= 0))
         .Take(MaxCardsSearched)
@@ -401,6 +496,7 @@ internal static class CombatMathPolicy
         int availableStars,
         int availableArrows,
         bool canPayExcessEnergyWithStars,
+        int? maxCardsPlayable,
         out int cardCount,
         out int totalEnergy,
         out int totalStars,
@@ -442,6 +538,11 @@ internal static class CombatMathPolicy
             }
 
             arrowCost += arrowCosts[bit];
+        }
+
+        if (maxCardsPlayable is int maxCards && cardCount > maxCards)
+        {
+            return false;
         }
 
         // An X card eats all of its resource: at most one, and only beside cards that cost 0 of it.

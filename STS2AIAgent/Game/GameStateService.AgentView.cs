@@ -155,7 +155,7 @@ internal static partial class GameStateService
             session,
             turn,
             available_actions = availableActions,
-            combat = BuildAgentCombatPayload(combatState, combat, glossaryTerms, drawStacks, discardStacks, exhaustStacks),
+            combat = BuildAgentCombatPayload(combatState, runState, combat, glossaryTerms, drawStacks, discardStacks, exhaustStacks),
             run = BuildAgentRunPayload(runState, run, screen, glossaryTerms, drawStacks, discardStacks, exhaustStacks),
             multiplayer = BuildAgentMultiplayerPayload(multiplayer),
             multiplayer_lobby = BuildAgentMultiplayerLobbyPayload(multiplayerLobby),
@@ -245,6 +245,7 @@ internal static partial class GameStateService
 
     private static object? BuildAgentCombatPayload(
         CombatState? combatState,
+        RunState? runState,
         CombatPayload? combat,
         HashSet<string> glossaryTerms,
         object[]? drawStacks,
@@ -264,8 +265,9 @@ internal static partial class GameStateService
         return new
         {
             action_readiness = combat.action_readiness,
+            room_type = ResolveCombatRoomType(runState),
             threat = math?.Threat,
-            card_value_note = "Hand line and values.preview include live player modifiers such as Strength. Do not apply modifiers already reflected by preview again. Preview is not a guaranteed target hit: check target-specific Vulnerable, caps and block.",
+            card_value_note = PromptStateDiet.CardValueNote,
             player = new
             {
                 hp = $"{combat.player.current_hp}/{combat.player.max_hp}",
@@ -414,7 +416,9 @@ internal static partial class GameStateService
                 .ToArray(),
             relic_ids = run.relics.Select(relic => relic.relic_id).ToArray(),
             relic_stacks = run.relics.Select(relic => relic.stack).ToArray(),
-            relic_descriptions = run.relics.Select(relic => relic.description).ToArray(),
+            relic_descriptions = run.relics
+                .Select(relic => CardRulesTextNormalizer.Normalize(relic.description ?? string.Empty))
+                .ToArray(),
             players = run.players.Select(other => new
             {
                 player_id = other.player_id,
@@ -436,7 +440,9 @@ internal static partial class GameStateService
                 i = potion.index,
                 potion_id = potion.potion_id,
                 line = FormatPotionLine(potion),
-                description = potion.description,
+                description = string.IsNullOrWhiteSpace(potion.description)
+                    ? potion.description
+                    : CardRulesTextNormalizer.Normalize(potion.description),
                 usable = potion.can_use,
                 discard = potion.can_discard,
                 target = NormalizeTargetHint(potion.target_type),
@@ -831,6 +837,7 @@ internal static partial class GameStateService
             {
                 name = value.name, base_value = value.base_value, preview = value.current_value
             }).ToArray(),
+            calc_note = BuildCalculatedDamageNote(card.card_id, card.dynamic_values),
             // Exact damage against each enemy it can hit (that enemy's Vulnerable included), or null.
             vs,
             playable = card.playable,
@@ -1085,14 +1092,18 @@ internal static partial class GameStateService
     }
 
     // Powers decide combat math (Strength scales every hit, Vulnerable/Weak move the numbers,
-    // Thorns punishes multi-hit lines), so the compact view reports them as short id+amount lines
-    // rather than dropping them. The raw payload keeps the full object shape for /state consumers.
+    // Thorns punishes multi-hit lines). Label active status and stacks explicitly so models do not
+    // mistake the appended rules description for a passive tooltip, and strip BBCode markup.
     private static string FormatPowerLine(CombatPowerPayload power)
     {
-        var amount = power.amount is int value ? $" {value}" : string.Empty;
+        var stacks = power.amount is int value ? $" (active, stacks={value})" : " (active)";
         var debuff = power.is_debuff ? " [debuff]" : string.Empty;
-        var description = string.IsNullOrWhiteSpace(power.description) ? "" : $": {power.description}";
-        return $"{power.power_id}{amount}{debuff}{description}";
+        var ruleNote = FormatPowerRuleNote(power.power_id);
+        var rawDescription = string.IsNullOrWhiteSpace(power.description)
+            ? string.Empty
+            : CardRulesTextNormalizer.Normalize(power.description);
+        var description = string.IsNullOrEmpty(rawDescription) ? string.Empty : $" — {rawDescription}";
+        return $"{power.power_id}{stacks}{debuff}{ruleNote}{description}";
     }
 
     private static string FormatPotionLine(RunPotionPayload potion)
@@ -1123,7 +1134,11 @@ internal static partial class GameStateService
 
         if (!string.IsNullOrWhiteSpace(option.description))
         {
-            segments.Add(option.description);
+            var cleanDescription = CardRulesTextNormalizer.Normalize(option.description);
+            if (!string.IsNullOrEmpty(cleanDescription))
+            {
+                segments.Add(cleanDescription);
+            }
         }
 
         if (segments.Count == 0 && !string.IsNullOrWhiteSpace(option.text_key))
@@ -1299,9 +1314,9 @@ internal static partial class GameStateService
     {
         ("力量", "每层力量通常使攻击额外造成 1 点伤害。"),
         ("敏捷", "每层敏捷通常使获得的格挡额外增加 1。"),
-        ("易伤", "易伤单位会承受更多攻击伤害。"),
-        ("虚弱", "虚弱单位造成的攻击伤害会降低。"),
-        ("脆弱", "脆弱单位获得的格挡会减少。"),
+        ("易伤", "易伤单位会承受额外 50% 攻击伤害（1.5x）；层数是持续回合数，不会叠加倍率。"),
+        ("虚弱", "虚弱单位造成的攻击伤害降低 25%（0.75x）；层数是持续回合数，不会叠加减伤。"),
+        ("脆弱", "脆弱单位从卡牌获得的格挡降低 25%（0.75x）；层数是持续回合数，不会叠加减益。"),
         ("格挡", "格挡会优先抵消即将受到的伤害。"),
         ("消耗", "消耗牌打出后会移出本场战斗。"),
         ("保留", "保留牌在回合结束时不会被弃掉。"),

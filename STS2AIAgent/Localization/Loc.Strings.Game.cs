@@ -52,9 +52,9 @@ internal static partial class Loc
         // Glossary explanations.
         map["每层力量通常使攻击额外造成 1 点伤害。"] = "Each point of Strength usually adds 1 damage per attack.";
         map["每层敏捷通常使获得的格挡额外增加 1。"] = "Each point of Dexterity usually adds 1 more Block.";
-        map["易伤单位会承受更多攻击伤害。"] = "Vulnerable units take more attack damage.";
-        map["虚弱单位造成的攻击伤害会降低。"] = "Weak units deal less attack damage.";
-        map["脆弱单位获得的格挡会减少。"] = "Frail units gain less Block.";
+        map["易伤单位会承受额外 50% 攻击伤害（1.5x）；层数是持续回合数，不会叠加倍率。"] = "Vulnerable units take 50% more attack damage (1.5x). Stacks are turns remaining, NOT extra multiplier per stack.";
+        map["虚弱单位造成的攻击伤害降低 25%（0.75x）；层数是持续回合数，不会叠加减伤。"] = "Weak units deal 25% less attack damage (0.75x). Stacks are turns remaining, NOT extra reduction per stack.";
+        map["脆弱单位从卡牌获得的格挡降低 25%（0.75x）；层数是持续回合数，不会叠加减益。"] = "Frail units gain 25% less Block from cards (0.75x). Stacks are turns remaining, NOT extra reduction per stack.";
         map["格挡会优先抵消即将受到的伤害。"] = "Block absorbs incoming damage before HP.";
         map["消耗牌打出后会移出本场战斗。"] = "Exhausted cards are removed for the rest of the combat.";
         map["保留牌在回合结束时不会被弃掉。"] = "Retained cards are not discarded at the end of the turn.";

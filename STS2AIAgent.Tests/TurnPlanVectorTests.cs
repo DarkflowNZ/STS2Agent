@@ -108,6 +108,65 @@ internal static class TurnPlanVectorTests
         Assert.Equal(1, okPlan.First.CardIndex);
     }
 
+    public static void TurnPlan_ExpectedSelfHpLossAllowsDeclaredCostOnly()
+    {
+        const string planJson = """
+            {
+              "screen": "COMBAT",
+              "turn": 1,
+              "combat": {
+                "player": { "hp": "79/87" },
+                "hand": [
+                  {
+                    "cid": 11,
+                    "i": 0,
+                    "card_id": "BREAKTHROUGH",
+                    "playable": true,
+                    "values": [
+                      { "name": "Damage", "base_value": 9, "preview": 13 },
+                      { "name": "HpLoss", "base_value": 1, "preview": 1 }
+                    ]
+                  }
+                ],
+                "enemies": [{ "i": 0, "alive": true, "hittable": true }]
+              }
+            }
+            """;
+        const string afterSelfLossJson = """
+            {
+              "screen": "COMBAT",
+              "turn": 1,
+              "combat": {
+                "player": { "hp": "78/87" },
+                "hand": [],
+                "enemies": [{ "i": 0, "alive": true, "hittable": true }]
+              }
+            }
+            """;
+        const string afterExtraLossJson = """
+            {
+              "screen": "COMBAT",
+              "turn": 1,
+              "combat": {
+                "player": { "hp": "76/87" },
+                "hand": [],
+                "enemies": [{ "i": 0, "alive": true, "hittable": true }]
+              }
+            }
+            """;
+
+        using var planDoc = JsonDocument.Parse(planJson);
+        using var selfLossDoc = JsonDocument.Parse(afterSelfLossJson);
+        using var extraLossDoc = JsonDocument.Parse(afterExtraLossJson);
+        var step = new PlanStep("play_card", 11, 0, null, null, "Breakthrough");
+        var expected = TurnPlanPolicy.ExpectedSelfHpLoss(planDoc.RootElement, step);
+
+        Assert.Equal(1, expected);
+        Assert.Null(TurnPlanPolicy.Diverged(planDoc.RootElement, selfLossDoc.RootElement, expected));
+        Assert.Equal(TurnPlanStopReasons.TookDamage, TurnPlanPolicy.Diverged(planDoc.RootElement, selfLossDoc.RootElement));
+        Assert.Equal(TurnPlanStopReasons.TookDamage, TurnPlanPolicy.Diverged(planDoc.RootElement, extraLossDoc.RootElement, expected));
+    }
+
     private static void AssertStep(JsonElement expected, PlanStep? actual, string? label)
     {
         Assert.NotNull(actual);
