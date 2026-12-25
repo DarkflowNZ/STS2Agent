@@ -60,7 +60,7 @@ internal sealed class OverlayOverflowSentinel
             var minimum = control.GetCombinedMinimumSize().X;
             if (minimum > limit)
             {
-                var text = control is Label label ? " text=" + label.Text : string.Empty;
+                var text = control is Label label ? " text=" + STS2AIAgent.Agent.DiagnosticExport.Redact(label.Text) : string.Empty;
                 lines.Add($"{control.GetType().Name} minW={minimum:0} sizeW={control.Size.X:0}{text}");
             }
         }

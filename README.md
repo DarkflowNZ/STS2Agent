@@ -48,7 +48,7 @@ This mod is still in development. Some things may be unfinished or break. Please
 
 ### Step 1: Install The Mod
 
-This build supports Steam's stable release (v0.111.1) and public beta (v0.114.0). In Steam, choose **Properties → Game Versions & Betas → public-beta** to switch to the beta.
+This build supports Steam's stable release (v0.111.1) and public beta (v0.115.0). In Steam, choose **Properties → Game Versions & Betas → public-beta** to switch to the beta.
 
 **Option A: Steam Workshop (recommended)**
 

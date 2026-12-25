@@ -106,11 +106,11 @@ class KeepAlivePool:
                     if status >= 400:
                         raise error.HTTPError(url, status, reason, resp_headers, io.BytesIO(data))
                     return _PooledResponse(data)
-                except _STALE_CONN_EXCEPTIONS:
+                except _STALE_CONN_EXCEPTIONS as exc:
                     self._close_unlocked()
                     if reused and attempt == 0:
                         continue
-                    raise
+                    raise error.URLError(exc) from exc
                 except OSError as exc:
                     self._close_unlocked()
                     raise error.URLError(exc) from exc
@@ -133,6 +133,6 @@ def open_pooled_or_urlopen(
     action_post: bool = False,
 ) -> Any:
     """Use `pool` for unpatched non-action HTTP reads, otherwise delegate to `urlopen_fn`."""
-    if action_post or urlopen_fn is not _DEFAULT_URLOPEN or not pool.supports(http_request.full_url):
+    if action_post or method.upper() not in {"GET", "HEAD"} or urlopen_fn is not _DEFAULT_URLOPEN or not pool.supports(http_request.full_url):
         return urlopen_fn(http_request, timeout=timeout)
     return pool.request(method, http_request.full_url, body, headers, timeout)

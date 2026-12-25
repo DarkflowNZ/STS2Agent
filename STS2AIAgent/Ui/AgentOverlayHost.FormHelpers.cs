@@ -169,18 +169,14 @@ internal sealed partial class AgentOverlayHost
         _balancedPresetButton = null;
         _pushPresetButton = null;
 
-        _jevProviderCombo = null;
-        _jevProtocolCombo = null;
-        _jevModelPicker = null;
-        _jevKeyLink = null;
-        _jevDocsLink = null;
-        _jevBaseUrlEdit = null;
-        _jevApiKeyEdit = null;
-        _jevModelEdit = null;
+        _spireNetEnabledCheck = null;
+        _spireNetSidecarUrlEdit = null;
+        _spireNetAdapterPathEdit = null;
+        _spireNetTemperatureEdit = null;
         _jevThresholdEdit = null;
-        _jevTimeoutEdit = null;
-        _jevTestButton = null;
-        _jevTestStatus = null;
+        _spireNetTestButton = null;
+        _spireNetTestStatus = null;
+        _expandThinking = null;
 
         _quickProvider = null;
         _quickKey = null;
@@ -204,6 +200,21 @@ internal sealed partial class AgentOverlayHost
         _settingsAnchors.Clear();
         _settingsJumpButtons.Clear();
         InvalidateLogCaches();
+    }
+
+    private static void FireAndForget(Task task, string context)
+    {
+        _ = task.ContinueWith(
+            t =>
+            {
+                if (t.Exception != null)
+                {
+                    WarnOnce(context + " failed", t.Exception.GetBaseException());
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted,
+            TaskScheduler.Default);
     }
 
     private void ReportOverflowIfReady()

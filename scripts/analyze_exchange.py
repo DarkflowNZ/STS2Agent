@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 PLACEHOLDER_RE = re.compile(r"\{[A-Za-z][A-Za-z0-9_]*\}")
-STATE_MARKER = "Latest compact game state:\n"
+STATE_MARKERS = ("Latest compact game state:\n", "Current compact game state:\n")
 
 
 def load_records(path: Path) -> list[dict[str, Any]]:
@@ -28,17 +28,71 @@ def load_records(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
-def extract_request_state(round_obj: dict[str, Any]) -> dict[str, Any] | None:
-    for msg in reversed(round_obj.get("request_messages") or []):
-        content = msg.get("content")
-        if msg.get("role") == "user" and isinstance(content, str) and STATE_MARKER in content:
-            raw = content.split(STATE_MARKER, 1)[1]
+def _apply_json_diff(base: dict[str, Any], diff: dict[str, Any]) -> dict[str, Any]:
+    out = json.loads(json.dumps(base))
+    for key in diff.get("$del") or []:
+        if isinstance(key, str):
+            out.pop(key, None)
+    for key, val in diff.items():
+        if key == "$del":
+            continue
+        if isinstance(val, dict) and isinstance(out.get(key), dict) and ("$del" in val or not any(k == "$set" for k in val)):
+            out[key] = _apply_json_diff(out[key], val)
+        else:
+            out[key] = json.loads(json.dumps(val))
+    return out
+
+
+def _parse_user_state_content(content: Any) -> dict[str, Any] | None:
+    if isinstance(content, dict):
+        return content
+    if isinstance(content, str):
+        for marker in STATE_MARKERS:
+            if marker in content:
+                raw = content.split(marker, 1)[1]
+                try:
+                    parsed = json.loads(raw)
+                    return parsed if isinstance(parsed, dict) else None
+                except json.JSONDecodeError:
+                    return None
+        stripped = content.lstrip()
+        if stripped.startswith("{"):
             try:
-                parsed = json.loads(raw)
+                parsed = json.loads(stripped)
                 return parsed if isinstance(parsed, dict) else None
             except json.JSONDecodeError:
                 return None
     return None
+
+
+def _reconstruct_round_state(
+    round_obj: dict[str, Any],
+    last_state: dict[str, Any] | None,
+    prev_round_state: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    msgs = round_obj.get("request_messages") or []
+    found: dict[str, Any] | None = None
+    for msg in msgs:
+        if msg.get("role") != "user":
+            continue
+        if msg.get("unchanged") is True and last_state is not None:
+            found = last_state
+            continue
+        if isinstance(msg.get("content_diff"), dict) and last_state is not None:
+            found = _apply_json_diff(last_state, msg["content_diff"])
+            last_state = found
+            continue
+        parsed = _parse_user_state_content(msg.get("content"))
+        if parsed is not None:
+            found = parsed
+            last_state = parsed
+    if found is None and (round_obj.get("prefix_messages_omitted") or 0) > 0:
+        return prev_round_state or last_state
+    return found
+
+
+def extract_request_state(round_obj: dict[str, Any]) -> dict[str, Any] | None:
+    return _reconstruct_round_state(round_obj, None, None)
 
 
 def _round_usage(round_obj: dict[str, Any], rec: dict[str, Any]) -> tuple[int, int, int]:
@@ -106,6 +160,7 @@ def analyze(records: list[dict[str, Any]]) -> dict[str, Any]:
     blank_shop_slots: list[dict[str, Any]] = []
     turns: list[dict[str, Any]] = []
 
+    last_user_state: dict[str, Any] | None = None
     for idx, rec in enumerate(records, 1):
         rounds = rec.get("rounds") or []
         total_rounds += len(rounds)
@@ -116,7 +171,9 @@ def analyze(records: list[dict[str, Any]]) -> dict[str, Any]:
         action_counts[str(acted)] += 1
         outcome_counts[str(outcome)] += 1
 
-        req_state = extract_request_state(rounds[0]) if rounds else None
+        req_state = _reconstruct_round_state(rounds[0], last_user_state, None) if rounds else None
+        if req_state is not None:
+            last_user_state = req_state
         screen = str(req_state.get("screen")) if req_state and req_state.get("screen") else "?"
         run_s = (req_state.get("run") or {}) if req_state else {}
         floor = run_s.get("floor")
@@ -163,7 +220,9 @@ def analyze(records: list[dict[str, Any]]) -> dict[str, Any]:
             if ct:
                 completion_per_round.append(ct)
 
-            r_state = extract_request_state(r) or req_state
+            r_state = _reconstruct_round_state(r, last_user_state, req_state) or req_state
+            if r_state is not None:
+                last_user_state = r_state
             r_scr = str(r_state.get("screen")) if r_state and r_state.get("screen") else screen
             ss = screen_stats[r_scr]
             ss["rounds"] += 1
@@ -181,8 +240,25 @@ def analyze(records: list[dict[str, Any]]) -> dict[str, Any]:
             for tc in r.get("tool_calls") or []:
                 tname = str(tc.get("name"))
                 tool_counts[tname] += 1
-                args = tc.get("arguments") or {}
-                res = tc.get("result") or {}
+                raw_args = tc.get("arguments")
+                if isinstance(raw_args, str):
+                    try:
+                        parsed_args = json.loads(raw_args)
+                        args = parsed_args if isinstance(parsed_args, dict) else {"raw": raw_args}
+                    except json.JSONDecodeError:
+                        args = {"raw": raw_args}
+                elif isinstance(raw_args, dict):
+                    args = raw_args
+                else:
+                    args = {}
+                raw_res = tc.get("result")
+                if isinstance(raw_res, str):
+                    try:
+                        res = json.loads(raw_res)
+                    except json.JSONDecodeError:
+                        res = {"raw": raw_res}
+                else:
+                    res = raw_res if isinstance(raw_res, dict) else {}
                 call_info: dict[str, Any] = {
                     "round": r.get("round"),
                     "name": tname,

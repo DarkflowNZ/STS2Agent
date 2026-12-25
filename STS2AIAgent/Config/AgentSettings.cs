@@ -131,6 +131,53 @@ internal sealed partial class AgentSettings
         return !string.IsNullOrWhiteSpace(JevApiKey) && !string.IsNullOrWhiteSpace(JevBaseUrl);
     }
 
+    public const string DefaultSpireNetSidecarUrl = "http://127.0.0.1:8787";
+
+    /// <summary>
+    /// Opt-in Option A local SpireNet decider backed by the loopback HTTP sidecar
+    /// (<c>STS2RLModel/py/scripts/spirenet_sidecar.py</c>). Off by default so existing installs
+    /// keep their Jev/LLM flow unchanged.
+    /// </summary>
+    public bool SpireNetEnabled { get; set; }
+
+    /// <summary>Strict loopback HTTP URL of the local SpireNet sidecar.</summary>
+    public string SpireNetSidecarUrl { get; set; } = DefaultSpireNetSidecarUrl;
+
+    /// <summary>Sampling temperature sent to the SpireNet sidecar (0 = greedy).</summary>
+    public double SpireNetTemperature { get; set; } = 0.0;
+
+    /// <summary>
+    /// Optional path to a local dev <c>SpireHost.LiveAdapter.dll</c> wrapping
+    /// <c>SpireHost.Obs.Encoding.ObsEncoder</c>. Keeps <c>SpireHost.*</c> outside the release mod bundle.
+    /// </summary>
+    public string SpireNetAdapterPath { get; set; } = string.Empty;
+
+    /// <summary>True when local SpireNet sidecar mode is enabled with a valid loopback HTTP URL.</summary>
+    public bool HasSpireNetConfigured()
+    {
+        return SpireNetEnabled && IsValidSpireNetUrl(SpireNetSidecarUrl);
+    }
+
+    internal static bool IsValidSpireNetUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)
+            || !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || uri.Port <= 0
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || (uri.AbsolutePath.Length > 0 && uri.AbsolutePath != "/"))
+        {
+            return false;
+        }
+
+        return string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "::1", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "[::1]", StringComparison.OrdinalIgnoreCase);
+    }
+
     public STS2AIAgent.Agent.SessionBudgetGuard CreateBudgetGuard(int initialTokens = 0, int initialRequests = 0)
     {
         return new STS2AIAgent.Agent.SessionBudgetGuard(MaxSessionTokens, MaxSessionRequests, initialTokens, initialRequests);
@@ -385,6 +432,15 @@ internal sealed partial class AgentSettings
         }
 
         JevConfidenceThreshold = Math.Clamp(JevConfidenceThreshold, 0.0, 1.0);
+        SpireNetSidecarUrl = string.IsNullOrWhiteSpace(SpireNetSidecarUrl)
+            ? DefaultSpireNetSidecarUrl
+            : SpireNetSidecarUrl.Trim().TrimEnd('/');
+        if (double.IsNaN(SpireNetTemperature) || double.IsInfinity(SpireNetTemperature))
+        {
+            SpireNetTemperature = 0.0;
+        }
+        SpireNetTemperature = Math.Clamp(SpireNetTemperature, 0.0, 2.0);
+        SpireNetAdapterPath = SpireNetAdapterPath?.Trim() ?? string.Empty;
         NormalizeExperienceSettings();
     }
 

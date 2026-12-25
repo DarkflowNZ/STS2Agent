@@ -88,6 +88,8 @@ curl -s http://127.0.0.1:8080/state | jq .
 | `origin_not_allowed` | 403 | 原生 MCP 请求的 `Origin` 不受信任 | 否 |
 | `method_not_allowed` | 405 | 用 POST 以外的方法请求 `/mcp`。原生 MCP 走 Streamable HTTP，只接受 POST 的 JSON-RPC | 否 |
 | `payload_too_large` | 413 | `/mcp` 请求体超过 1 MB | 否 |
+| `request_timeout` | 408 | 读取请求体超过 15 秒超时 | 是 |
+| `server_busy` | 503 | SSE 事件流并发槽位已满 | 是 |
 | `unknown_tool` | 404 | 原生 MCP `tools/call` 的 `name` 不是这面注册的工具名（Python sidecar 与原生面共用同一份工具名）。消息里带工具名，`tools/list` 给出当前列表；这是调用方的笔误，不是可以重试的失败 | 否 |
 
 ---

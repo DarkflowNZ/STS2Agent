@@ -233,7 +233,7 @@ internal sealed partial class AgentOverlayHost
         // Replace only the experience card in place (like ApplyThemeChoice) so unsaved edits
         // elsewhere on the Settings page and any typed playstyle draft are never wiped.
         var previous = _experienceCard;
-        var parent = previous?.GetParent();
+        var parent = previous != null && GodotObject.IsInstanceValid(previous) ? previous.GetParent() : null;
         if (parent != null && previous != null)
         {
             var draft = _playerPreferencesEdit?.Text;

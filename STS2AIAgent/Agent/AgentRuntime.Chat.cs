@@ -54,7 +54,7 @@ internal sealed partial class AgentRuntime
                     ObserveSessionState);
                 RecordTurnReceipt(result, recordBudget: true);
                 var reply = result.Error != null
-                    ? result.Error
+                    ? DiagnosticExport.Redact(result.Error)
                     : string.IsNullOrWhiteSpace(result.AssistantText) ? Loc.T("(无文本回复)") : result.AssistantText;
                 AppendTurnTraces(result);
                 AddHistory("assistant", reply);

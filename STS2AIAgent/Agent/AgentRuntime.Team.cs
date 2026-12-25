@@ -182,7 +182,7 @@ internal sealed partial class AgentRuntime
             if (result.Error != null)
             {
                 RaiseChanged();
-                throw new InvalidOperationException(result.Error);
+                throw new InvalidOperationException(DiagnosticExport.Redact(result.Error));
             }
             if (string.IsNullOrWhiteSpace(result.AssistantText))
             {

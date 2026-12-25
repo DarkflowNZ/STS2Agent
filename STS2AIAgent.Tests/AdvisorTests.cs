@@ -188,4 +188,49 @@ internal static class AdvisorTests
             }
         }
     }
+
+    public static void EventAdvisor_PreservesOriginalOptionIndexAndWorksOffline()
+    {
+        var ctx = new AdvisorRunContext("CHARACTER.IRONCLAD", ["STRIKE_IRONCLAD"], [], 10, 1, 1, 70, 80, 99, null, 1m, 1, 0, 0, []);
+        var choices = new[]
+        {
+            new EventChoice("NeowOption", "NEOW", "GOLDEN_PEARL", null, false, Index: 2),
+        };
+        var result = AdvisorService.Instance.EvaluateEvent(ctx, choices);
+        var json = System.Text.Json.JsonSerializer.Serialize(result);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var opt = doc.RootElement.GetProperty("options")[0];
+        Assert.Equal(2, opt.GetProperty("i").GetInt32());
+        Assert.Equal("ancient", opt.GetProperty("source").GetString());
+        Assert.Equal(2, doc.RootElement.GetProperty("best_option_index").GetInt32());
+    }
+
+    public static void RoutePlanner_KeepsMoreThanThreeStartsAndCachesPath()
+    {
+        var ctx = new AdvisorRunContext("ironclad", [], [], 10, 1, 1, 80, 80, 99, null, 1m, 0, 0, 0, []);
+        var nodes = new Dictionary<string, RouteNode>(StringComparer.Ordinal)
+        {
+            ["0,0"] = new("0,0", "monster", ["1,0"]),
+            ["0,1"] = new("0,1", "elite", ["1,0"]),
+            ["0,2"] = new("0,2", "shop", ["1,0"]),
+            ["0,3"] = new("0,3", "rest_site", ["1,0"]),
+            ["1,0"] = new("1,0", "boss", []),
+        };
+        var plan = RoutePlanner.Plan(ctx, new RouteGraph(["0,0", "0,1", "0,2", "0,3"], nodes), new RouteDamage(5m, 15m, 20m));
+        Assert.Equal(4, plan.Top.Count);
+    }
+
+    public static void CampfireAdvisor_UnknownKindleScoresZero()
+    {
+        var ctx = new AdvisorRunContext("ironclad", [], [], 10, 1, 5, 60, 80, 99, null, 1m, 0, 0, 0, []);
+        var advice = CampfireAdvisor.Advise(ctx, [CampfireAdvisor.Kindle], null, 0.2m, null, new CampfireAdvisor.CampfireExtras(KindleLeft: null));
+        Assert.Equal(0m, advice.Ranked[0].Value);
+    }
+
+    public static void AdvisorHost_CachePathSanitizesTraversal()
+    {
+        var path = AdvisorHost.CachePath(@"..\..\evil/name:bad.json");
+        Assert.Equal(Path.GetDirectoryName(Path.GetFullPath(AdvisorHost.CachePath("ok.json"))), Path.GetDirectoryName(Path.GetFullPath(path)));
+        Assert.False(Path.GetFileName(path).Contains("..", StringComparison.Ordinal));
+    }
 }

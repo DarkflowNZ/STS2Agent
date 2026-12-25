@@ -1538,7 +1538,7 @@ def check_sh_syntax(repo_root: Path) -> list[str]:
     return notes
 
 
-ARCH_SPEC_PATH = ".trellis/spec/mod/architecture.md"
+ARCH_SPEC_PATH = "AGENTS.md"
 ARCH_TABLE_HEADING = "## Code shape and its known debts"
 # The size ratchet's default budget. A file past it is a file the architecture page has to name,
 # because "which files are big" is the one thing that page exists to answer.
@@ -1614,7 +1614,7 @@ def check_arch_facts(repo_root: Path) -> list[str]:
     notes: list[str] = []
     listed: set[str] = set()
     for name, link, stated_text in rows:
-        target = (repo_root / ".trellis" / "spec" / "mod" / link).resolve()
+        target = (repo_root / link).resolve()
         if not target.is_file():
             raise GateError(
                 f"{ARCH_SPEC_PATH} lists {name}, but {link} resolves to no file. Either the file "
@@ -1680,9 +1680,8 @@ def check_arch_facts(repo_root: Path) -> list[str]:
 
 DOC_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 DOC_FENCE = re.compile(r"```.*?```", re.DOTALL)
-# Paths whose Markdown is not this repository's prose: vendored trees and the template backup
-# Trellis keeps, which deliberately holds an older copy of pages that have since moved.
-DOC_LINK_SKIP = ("node_modules/", ".trellis/.backup")
+# Paths whose Markdown is not this repository's prose: vendored trees.
+DOC_LINK_SKIP = ("node_modules/",)
 # The floor is proportional, not absolute. Its job is to catch an extraction that has
 # stopped matching -- the failure mode where a regex quietly returns nothing and the
 # gate reports success over zero links. An absolute number would also have meant the

@@ -330,7 +330,14 @@ internal sealed partial class OpenAiCompatibleClient : ILlmClient, IStreamingToo
         request.Content = new StringContent(JsonSerializer.Serialize(body, JsonOptions), Encoding.UTF8, "application/json");
         if (!string.IsNullOrWhiteSpace(_endpoint.ApiKey))
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _endpoint.ApiKey.Trim());
+            try
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _endpoint.ApiKey.Trim());
+            }
+            catch (FormatException ex)
+            {
+                throw new LlmException("LLM API key contains invalid header characters.", ex, 400);
+            }
         }
 
         using var timeoutCts = new CancellationTokenSource(_requestTimeout);

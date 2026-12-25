@@ -197,7 +197,7 @@ internal static class ReflectedGameMembers
             return;
         }
 
-        var version = ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? "unknown";
+        var version = ReleaseInfoManager.Instance?.ReleaseInfo?.Version ?? "unknown";
         foreach (var probe in missing)
         {
             Log.Warn($"[STS2AIAgent] Compatibility: {probe.Id} is missing in game {version}; {probe.Feature} will fall back to defaults.");

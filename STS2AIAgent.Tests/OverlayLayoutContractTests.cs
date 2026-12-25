@@ -89,9 +89,9 @@ internal static class OverlayLayoutContractTests
         // One button, two jobs: it cancels a running test and starts one otherwise.
         var setup = AgentSourceFixture.Read("STS2AIAgent/Ui/AgentOverlayHost.Setup.cs");
         var toggle = AgentSourceFixture.MethodBody(setup, "ToggleFooterModelTest");
-        Assert.Contains("if (_modelTestCancellation != null)", toggle);
-        Assert.Contains("_modelTestCancellation.Cancel();", toggle);
-        Assert.Contains("_ = TestConnectionAsync();", toggle);
+        Assert.Contains("Volatile.Read(ref _modelTestCancellation)", toggle);
+        Assert.Contains("active.Cancel();", toggle);
+        Assert.Contains("FireAndForget(TestConnectionAsync(),", toggle);
     }
 
     /// <summary>
@@ -502,9 +502,9 @@ internal static class OverlayLayoutContractTests
     public static void FastJudgmentTestResultIsOneLine()
     {
         var host = AgentSourceFixture.ReadOverlayHost();
-        Assert.Contains("_jevTestStatus = UiFactory.StatusLine(", host);
-        Assert.False(host.Contains("_jevTestStatus.Text =", StringComparison.Ordinal),
-            "set the fast-judgment result through UiFactory.SetStatusLine so the tooltip keeps the full text");
+        Assert.Contains("_spireNetTestStatus = UiFactory.StatusLine(", host);
+        Assert.False(host.Contains("_spireNetTestStatus.Text =", StringComparison.Ordinal),
+            "set the RL sidecar test result through UiFactory.SetStatusLine so the tooltip keeps the full text");
 
         var statusLine = AgentSourceFixture.MethodBody(AgentSourceFixture.ReadUiFactory(), "StatusLine");
         Assert.Contains("ClipText = true", statusLine);

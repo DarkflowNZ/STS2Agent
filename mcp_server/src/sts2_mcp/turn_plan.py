@@ -179,8 +179,11 @@ def diverged(plan_time: dict | str | None, current: dict | str | None) -> str | 
     plan_turn, current_turn = _read_int(plan, "turn"), _read_int(now, "turn")
     if plan_turn is not None and current_turn is not None and plan_turn != current_turn:
         return STOP_TURN_CHANGED
-    plan_cids = {c for c in (_read_uint(card, "cid") for card in _hand(plan)) if c is not None}
-    if plan_cids and any(
+    plan_combat = plan.get("combat")
+    plan_hand = _hand(plan)
+    has_hand_data = isinstance(plan_combat, dict) and isinstance(plan_combat.get("hand"), list)
+    plan_cids = {c for c in (_read_uint(card, "cid") for card in plan_hand) if c is not None}
+    if has_hand_data and (plan_cids or not plan_hand) and any(
         (c := _read_uint(card, "cid")) is not None
         and c not in plan_cids
         and (_read_bool(card, "playable") is not False or _is_harmful_unplayable_card(card))
@@ -229,8 +232,10 @@ def _read_step(element: dict, prefix: str, warnings: list[str],
     if raw_cid is not None:
         if raw_cid < 0:
             warnings.append(prefix + "card_cid must be >= 0")
+        elif raw_cid > _UINT32_MASK:
+            warnings.append(prefix + f"card_cid out of range (0..{_UINT32_MASK})")
         else:
-            card_cid = raw_cid & _UINT32_MASK  # C#: unchecked long -> uint
+            card_cid = raw_cid
     return PlanStep(action, card_cid, _int_field(element, "card_index"),
                     _int_field(element, "target_index"), _int_field(element, "option_index"),
                     _read_string(element, "reason"))

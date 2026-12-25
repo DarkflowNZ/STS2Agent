@@ -59,6 +59,15 @@ internal sealed class SessionBudgetGuard
         }
     }
 
+    public void ResetCounts()
+    {
+        lock (_gate)
+        {
+            _consumedTokens = 0;
+            _requestCount = 0;
+        }
+    }
+
     public string? CheckBudget(int extraRequests = 0, int extraTokens = 0)
     {
         lock (_gate)

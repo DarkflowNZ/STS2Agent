@@ -176,6 +176,90 @@ class AnalyzeExchangeTests(unittest.TestCase):
             self.assertIn("DRILL-DOWN FLOORS [5]", report)
             self.assertIn("No legal cards left.", report)
 
+    def test_compacted_jsonl_diff_unchanged_and_string_args(self) -> None:
+        compacted = [
+            {
+                "run_id": "COMP1",
+                "model": "m",
+                "timestamp": "2026-01-01T00:00:00+00:00",
+                "acted": "play_card",
+                "action_outcome": "completed",
+                "rounds": [
+                    {
+                        "round": 1,
+                        "latency_ms": 500,
+                        "request_messages": [
+                            {"role": "system", "id": "s1", "content": "sys"},
+                            {
+                                "role": "user",
+                                "content": {
+                                    "screen": "COMBAT",
+                                    "turn": 1,
+                                    "run": {"floor": 7, "hp": "65/80", "gold": 40},
+                                },
+                            },
+                        ],
+                        "tool_calls": [
+                            {
+                                "name": "act",
+                                "arguments": json.dumps({"action": "play_card", "card_index": 0}),
+                                "result": {"status": "completed"},
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "run_id": None,
+                "model": None,
+                "timestamp": "2026-01-01T00:00:10+00:00",
+                "acted": "end_turn",
+                "action_outcome": "completed",
+                "rounds": [
+                    {
+                        "round": 1,
+                        "latency_ms": 400,
+                        "request_messages": [
+                            {"role": "system", "ref": "s1"},
+                            {"role": "user", "content_diff": {"turn": 2, "run": {"hp": "60/80"}}},
+                        ],
+                        "tool_calls": [],
+                    },
+                    {
+                        "round": 2,
+                        "latency_ms": 300,
+                        "prefix_messages_omitted": 2,
+                        "request_messages": [],
+                        "tool_calls": [],
+                    },
+                ],
+            },
+            {
+                "run_id": None,
+                "model": None,
+                "timestamp": "2026-01-01T00:00:20+00:00",
+                "acted": "end_turn",
+                "action_outcome": "completed",
+                "rounds": [
+                    {
+                        "round": 1,
+                        "latency_ms": 200,
+                        "request_messages": [{"role": "user", "unchanged": True}],
+                        "tool_calls": [],
+                    }
+                ],
+            },
+        ]
+        data = analyze_exchange.analyze(compacted)
+        self.assertEqual(data["turns"][0]["screen"], "COMBAT")
+        self.assertEqual(data["turns"][0]["floor"], 7)
+        self.assertEqual(data["turns"][1]["screen"], "COMBAT")
+        self.assertEqual(data["turns"][1]["floor"], 7)
+        self.assertEqual(data["turns"][1]["combat_turn"], 2)
+        self.assertEqual(data["turns"][1]["hp"], "60/80")
+        self.assertEqual(data["turns"][2]["screen"], "COMBAT")
+        self.assertEqual(data["turns"][2]["combat_turn"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

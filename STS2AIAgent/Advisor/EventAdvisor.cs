@@ -47,26 +47,48 @@ internal static class EventAdvisor
                     : new Rated(choice, null, 0, "bridge", bridge.OvercomeReason, bridge.HoldOn == false);
             }
 
-            if (RelicOf(choice, relics, relicNames) is { } relicId && relics.TryGetValue(AdvisorIds.NormalizeId(relicId), out var relic) && relic.Lift is { } relicLift)
+            var candidateRelic = RelicOf(choice, relics, relicNames);
+            if (candidateRelic is null && choice.RelicId is { Length: > 0 } directRelic) candidateRelic = directRelic;
+            if (candidateRelic is null && context is not null && choice.OptionId is { Length: > 0 } optId
+                && AncientRelicValues.Value(context.Character, context.Act, optId) is not null)
             {
-                var name = relicNames is not null && relicNames.TryGetValue(AdvisorIds.NormalizeId(relicId), out var localized) ? localized : relic.Name;
+                candidateRelic = optId;
+            }
+            if (candidateRelic is { } relicId)
+            {
+                var normRelic = AdvisorIds.NormalizeId(relicId);
+                var hasOnline = relics.TryGetValue(normRelic, out var relic) && relic.Lift is { };
+                var name = relicNames is not null && relicNames.TryGetValue(normRelic, out var localized)
+                    ? localized
+                    : (hasOnline ? relic!.Name : relicId);
                 if (context is not null)
                 {
-                    var scored = RelicAdvisor.Score(context, relicId, relics, relicNames, segmentRisk);
                     if (AncientRelicValues.Value(context.Character, context.Act, relicId) is { } ancient)
                     {
-                        var deckShift = (scored.Final - scored.Community) * TakeSkipModel.PointsPerScore;
+                        decimal deckShift = 0m;
+                        if (hasOnline)
+                        {
+                            var scored = RelicAdvisor.Score(context, relicId, relics, relicNames, segmentRisk);
+                            deckShift = (scored.Final - scored.Community) * TakeSkipModel.PointsPerScore;
+                        }
                         var value = decimal.Round(ancient.Pp + deckShift, 1);
                         var scope = ancient.ForCharacter ? "character" : "all";
                         return new Rated(choice, value, ancient.Runs, "ancient",
                             $"relic {name}: {TakeSkipModel.Format(value)} pp vs act {Math.Clamp(context.Act, 1, 3)} avg Ancient pick ({ancient.Runs} {scope} runs)");
                     }
-                    var delta = TakeSkipModel.WinDelta(scored);
-                    return new Rated(choice, delta, relic.LiftSamples, "relic",
-                        $"relic {name}: {TakeSkipModel.Format(delta)} pp ({scored.Reason})");
+                    if (hasOnline)
+                    {
+                        var scored = RelicAdvisor.Score(context, relicId, relics, relicNames, segmentRisk);
+                        var delta = TakeSkipModel.WinDelta(scored);
+                        return new Rated(choice, delta, relic!.LiftSamples, "relic",
+                            $"relic {name}: {TakeSkipModel.Format(delta)} pp ({scored.Reason})");
+                    }
                 }
-                return new Rated(choice, relicLift, relic.LiftSamples, "relic",
-                    $"relic {name}: {TakeSkipModel.Format(relicLift)} pp");
+                else if (hasOnline)
+                {
+                    return new Rated(choice, relic!.Lift, relic.LiftSamples, "relic",
+                        $"relic {name}: {TakeSkipModel.Format(relic.Lift!.Value)} pp");
+                }
             }
 
             if (choice.EventId is { } eventId && choice.OptionId is { } optionId &&
@@ -113,10 +135,12 @@ internal static class EventAdvisor
         if (rows.ValueKind != JsonValueKind.Array) return result;
         foreach (var row in rows.EnumerateArray())
         {
-            if (!row.TryGetProperty("event", out var e) || !row.TryGetProperty("option", out var o) ||
-                e.GetString() is not { } eventId || o.GetString() is not { } optionId) continue;
-            decimal Num(string name) => row.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDecimal() : 0m;
-            decimal? lift = row.TryGetProperty("lift", out var l) && l.ValueKind == JsonValueKind.Number ? l.GetDecimal() : null;
+            if (row.ValueKind != JsonValueKind.Object) continue;
+            if (!row.TryGetProperty("event", out var e) || e.ValueKind != JsonValueKind.String
+                || !row.TryGetProperty("option", out var o) || o.ValueKind != JsonValueKind.String
+                || e.GetString() is not { } eventId || o.GetString() is not { } optionId) continue;
+            decimal Num(string name) => row.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDecimal(out var d) ? d : 0m;
+            decimal? lift = row.TryGetProperty("lift", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetDecimal(out var lv) ? lv : null;
             result[Key(eventId, optionId)] = new EventOptionMetric(eventId, optionId, Num("share"), Num("win_rate"), lift, (int)Num("lift_n"));
         }
         return result;

@@ -70,7 +70,7 @@ internal sealed class DecisionLog
     /// The most option ids one entry may carry. A combat frame can enumerate 255 options, and the log
     /// line is meant to answer "was this choice offered", not to replay the whole frame.
     /// </summary>
-    private const int MaxOfferedOptionIds = 48;
+    internal const int MaxOfferedOptionIds = 48;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -143,7 +143,7 @@ internal sealed class DecisionLog
                 safeRunId,
                 confidence is >= 0.0 and <= 1.0 ? confidence : null,
                 optionIds is { Count: > 0 } ? optionIds.Take(MaxOfferedOptionIds).Select(id => Clean(id, "unknown", 96)).ToArray() : null,
-                probabilities is { Count: > 0 } ? new Dictionary<string, double>(probabilities, StringComparer.Ordinal) : null,
+                probabilities is { Count: > 0 } ? SanitizeProbabilities(probabilities) : null,
                 danger is >= 0.0 and <= 4.0 ? danger : null,
                 CleanOptional(strategyUpdatedAt, 64),
                 jevAttempt ? true : null,
@@ -250,6 +250,18 @@ internal sealed class DecisionLog
         {
             // Diagnostics must never stop or alter gameplay.
         }
+    }
+
+    private static Dictionary<string, double>? SanitizeProbabilities(IReadOnlyDictionary<string, double> source)
+    {
+        var result = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var (key, value) in source)
+        {
+            if (result.Count >= MaxOfferedOptionIds) break;
+            if (!double.IsFinite(value)) continue;
+            result[Clean(key, "unknown", 96)] = Math.Clamp(value, 0.0, 1.0);
+        }
+        return result.Count > 0 ? result : null;
     }
 
     private static string Clean(string? value, string fallback, int maxLength)

@@ -161,7 +161,7 @@ internal sealed partial class AgentLoop
                 settings.MinDecisionIntervalSeconds,
                 cancellationToken,
                 stampOnReturn: false);
-            if (requests > 0 || pacedWait > TimeSpan.Zero)
+            if (requests > 0 || pacedWait > TimeSpan.Zero || pending.JevElapsedMilliseconds != null)
             {
                 // A slow or rejected Jev decision, or a configured pacing wait, must not hand the LLM its old frame.
                 settings = _settings();

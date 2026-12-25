@@ -166,7 +166,7 @@ internal sealed partial class AgentOverlayHost
         ("endpoints", Loc.T("端点")),
         ("models", Loc.T("模型")),
         ("bindings", Loc.T("模型绑定")),
-        ("jev", Loc.T("快速判断")),
+        ("jev", Loc.T("RL 模型")),
         ("connect", Loc.T("MCP"))
     };
 
@@ -591,7 +591,7 @@ internal sealed partial class AgentOverlayHost
             _proactiveToneCombo = null;
         }
 
-        AddSettingsSection("jev", Loc.T("快速判断"));
+        AddSettingsSection("jev", Loc.T("RL 模型"));
         _settingsBody.AddChild(BuildJevSection(settings));
 
         AddSettingsSection("connect", Loc.T("MCP"));
@@ -906,39 +906,32 @@ internal sealed partial class AgentOverlayHost
 
         ModelRoleProbe.InvalidateMismatched(current);
 
-        if (_jevBaseUrlEdit != null)
+        if (_spireNetEnabledCheck != null)
         {
-            current.JevBaseUrl = _jevBaseUrlEdit.Text.Trim();
+            current.SpireNetEnabled = _spireNetEnabledCheck.ButtonPressed;
         }
 
-        if (_jevApiKeyEdit != null)
+        if (_spireNetSidecarUrlEdit != null)
         {
-            current.JevApiKey = _jevApiKeyEdit.Text.Trim();
-            RememberJevKey();
-            current.JevProviderKeys = new Dictionary<string, string>(_jevKeys, StringComparer.OrdinalIgnoreCase);
+            current.SpireNetSidecarUrl = _spireNetSidecarUrlEdit.Text.Trim();
         }
 
-        if (_jevProtocolCombo != null)
+        if (_spireNetAdapterPathEdit != null)
         {
-            current.JevProtocol = _jevProtocolCombo.Selected == 1 ? JevProtocol.OpenAiDecisions : JevProtocol.SystemOne;
-        }
-
-        if (_jevModelEdit != null)
-        {
-            current.JevModel = _jevModelEdit.Text.Trim();
+            current.SpireNetAdapterPath = _spireNetAdapterPathEdit.Text.Trim();
         }
 
         // Locale-independent and range-checked; see SettingsInput. An unreadable value keeps the old one.
+        if (_spireNetTemperatureEdit != null &&
+            SettingsInput.TryParseTemperature(_spireNetTemperatureEdit.Text, out var temperature))
+        {
+            current.SpireNetTemperature = temperature;
+        }
+
         if (_jevThresholdEdit != null &&
             SettingsInput.TryParseThreshold(_jevThresholdEdit.Text, out var threshold))
         {
             current.JevConfidenceThreshold = threshold;
-        }
-
-        if (_jevTimeoutEdit != null &&
-            SettingsInput.TryParseOptionalPositiveInt(_jevTimeoutEdit.Text, 3600, out var jevSeconds))
-        {
-            current.JevRequestTimeoutSeconds = jevSeconds;
         }
 
         return current;

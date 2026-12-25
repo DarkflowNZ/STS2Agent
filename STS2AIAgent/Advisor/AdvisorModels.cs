@@ -171,7 +171,7 @@ internal sealed record ArchetypeDirection(
 
 internal sealed record EventOptionMetric(string Event, string Option, decimal Share, decimal WinRate, decimal? Lift, int LiftSamples);
 
-internal sealed record EventChoice(string Text, string? EventId, string? OptionId, string? RelicId, bool Lethal);
+internal sealed record EventChoice(string Text, string? EventId, string? OptionId, string? RelicId, bool Lethal, int Index = -1);
 
 internal sealed record CampfireMetric(string Choice, string Name, decimal Share, decimal WinRate, decimal? Lift, int LiftSamples, decimal LowHpShare);
 

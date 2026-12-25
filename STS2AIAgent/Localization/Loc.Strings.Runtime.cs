@@ -44,6 +44,16 @@ internal static partial class Loc
         map["快速判断配置已就绪（{0}）。连接测试将随双层决策引擎一同提供。"] =
             "Fast judgment is configured ({0}). A live connection test ships with the dual-layer engine.";
         map["快速判断连接失败：{0}"] = "Fast-judgment connection failed: {0}";
+        // SpireNet RL sidecar connection test (Agent/AgentRuntime.Jev.cs).
+        map["SpireNet 侧车地址无效，必须为本机 http:// 回环地址。"] =
+            "Invalid SpireNet sidecar URL; it must be a local http:// loopback address.";
+        map["RL 侧车返回 HTTP {0}（{1} ms）。"] = "RL sidecar returned HTTP {0} ({1} ms).";
+        map["RL 侧车已连接（{0}）· {1} ms"] = "RL sidecar connected ({0}) · {1} ms";
+        map["RL 侧车已连接 · {0} ms"] = "RL sidecar connected · {0} ms";
+        map["未填写适配器 DLL 路径"] = "adapter DLL path not set";
+        map["找不到适配器 DLL"] = "adapter DLL not found";
+        map["RL 侧车连接超时（{0} ms）。"] = "RL sidecar connection timed out ({0} ms).";
+        map["RL 侧车连接失败：{0}"] = "RL sidecar connection failed: {0}";
         // The per-model connection test (Agent/AgentRuntime.ModelTest.cs).
         map["找不到该模型。"] = "That model could not be found.";
         map["该模型绑定的端点不可用。"] = "The endpoint this model is bound to is unavailable.";

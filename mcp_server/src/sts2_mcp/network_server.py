@@ -7,10 +7,12 @@ import ipaddress
 import logging
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import uvicorn
 from fastmcp import FastMCP
-from fastmcp.server.auth import StaticTokenVerifier
+from fastmcp.server.auth import AccessToken, StaticTokenVerifier
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -79,23 +81,77 @@ def _normalize_path(path: str) -> str:
     return "/" + stripped.strip("/")
 
 
+class _ConstantTimeTokenVerifier(StaticTokenVerifier):
+    """Static bearer token verifier using `hmac.compare_digest` instead of dict lookup."""
+
+    def __init__(self, expected_token: str) -> None:
+        super().__init__(
+            tokens={
+                expected_token: {
+                    "client_id": "sts2-network-client",
+                    "scopes": [],
+                }
+            }
+        )
+        self._expected_bytes = expected_token.encode("utf-8")
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        if not token or not hmac.compare_digest(token.encode("utf-8"), self._expected_bytes):
+            return None
+        return await super().verify_token(token)
+
+
 def _build_auth_provider(config: NetworkServerConfig) -> StaticTokenVerifier | None:
     if not config.auth_enabled:
         return None
+    return _ConstantTimeTokenVerifier(config.bearer_token)
 
-    return StaticTokenVerifier(
-        tokens={
-            config.bearer_token: {
-                "client_id": "sts2-network-client",
-                "scopes": [],
-            }
-        }
-    )
+
+def _is_trusted_host_header(host_header: str, expected_port: int) -> bool:
+    raw = (host_header or "").strip()
+    if not raw or any(ch in raw for ch in ("/", "\\", "@", " ", "\t", "\r", "\n")):
+        return False
+    parsed = urlsplit(f"http://{raw}")
+    if not parsed.hostname or not _is_loopback_host(parsed.hostname):
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    return port is None or port == expected_port
+
+
+def _is_loopback_origin(origin_header: str) -> bool:
+    parsed = urlsplit((origin_header or "").strip())
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return False
+    return _is_loopback_host(parsed.hostname)
+
+
+def _install_local_origin_guard(app: object, port: int) -> None:
+    """Block DNS-rebinding and cross-origin browser requests when auth is disabled."""
+
+    async def guard_middleware(request: Request, call_next: object):
+        host = request.headers.get("host", "")
+        if not host or not _is_trusted_host_header(host, port):
+            return JSONResponse({"ok": False, "error": "untrusted_host"}, status_code=403)
+        sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+        if sec_fetch_site and sec_fetch_site not in {"same-origin", "none"}:
+            return JSONResponse({"ok": False, "error": "cross_origin_denied"}, status_code=403)
+        origin = request.headers.get("origin", "").strip()
+        if origin and not _is_loopback_origin(origin):
+            return JSONResponse({"ok": False, "error": "cross_origin_denied"}, status_code=403)
+        return await call_next(request)  # type: ignore[misc]
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=guard_middleware)  # type: ignore[attr-defined]
 
 
 def create_network_app(
     config: NetworkServerConfig,
 ) -> tuple[FastMCP, Sts2Client, object]:
+    problem = exposure_error(config)
+    if problem is not None:
+        raise ValueError(problem)
     client = Sts2Client(base_url=config.api_base_url)
     health_client = Sts2Client(
         base_url=client.base_url,
@@ -111,8 +167,28 @@ def create_network_app(
         json_response=config.json_response,
         stateless_http=config.stateless_http,
     )
+    if not config.auth_enabled:
+        _install_local_origin_guard(app, config.port)
 
-    async def root_endpoint(_: Request) -> JSONResponse:
+    def request_is_authorized(request: Request | None) -> bool:
+        """Whether the caller may see internals: always when auth is off, else only with the token."""
+        if not config.auth_enabled:
+            return True
+        header = request.headers.get("authorization", "") if request is not None else ""
+        scheme, _, presented = header.partition(" ")
+        return scheme.lower() == "bearer" and hmac.compare_digest(
+            presented.strip().encode("utf-8"), config.bearer_token.encode("utf-8")
+        )
+
+    async def root_endpoint(request: Request) -> JSONResponse:
+        if config.auth_enabled and not request_is_authorized(request):
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "service": "sts2-network-mcp",
+                    "auth_enabled": True,
+                }
+            )
         return JSONResponse(
             {
                 "ok": True,
@@ -123,16 +199,6 @@ def create_network_app(
                 "auth_enabled": config.auth_enabled,
                 "tool_profile": config.tool_profile,
             }
-        )
-
-    def request_is_authorized(request: Request | None) -> bool:
-        """Whether the caller may see internals: always when auth is off, else only with the token."""
-        if not config.auth_enabled:
-            return True
-        header = request.headers.get("authorization", "") if request is not None else ""
-        scheme, _, presented = header.partition(" ")
-        return scheme.lower() == "bearer" and hmac.compare_digest(
-            presented.strip().encode("utf-8"), config.bearer_token.encode("utf-8")
         )
 
     async def healthz_endpoint(request: Request) -> JSONResponse:

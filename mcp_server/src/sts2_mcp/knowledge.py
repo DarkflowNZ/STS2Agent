@@ -62,6 +62,17 @@ def _utc_timestamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
+
+
+def _collapse_line(value: str | None) -> str:
+    return " ".join((value or "").splitlines()).strip()
+
+
 def _normalize_segment(value: str | None, fallback: str) -> str:
     raw = (value or "").strip().lower()
     if not raw:
@@ -69,7 +80,12 @@ def _normalize_segment(value: str | None, fallback: str) -> str:
 
     cleaned = re.sub(r"[^a-z0-9._+-]+", "_", raw)
     cleaned = cleaned.strip("._+-")
-    return cleaned or fallback
+    if not cleaned:
+        return fallback
+    stem = cleaned.split(".", 1)[0]
+    if stem in _WINDOWS_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+    return cleaned[:120]
 
 
 def _run_floor(state: dict[str, Any]) -> int | None:
@@ -218,6 +234,7 @@ def _section_heading(category: str, section: str) -> str:
 
 
 def _append_section_line(content: str, heading: str, line: str) -> str:
+    safe_line = _collapse_line(line)
     heading_pattern = re.compile(rf"^## {re.escape(heading)}[ \t]*$", re.MULTILINE)
     match = heading_pattern.search(content)
     if match is None:
@@ -236,10 +253,10 @@ def _append_section_line(content: str, heading: str, line: str) -> str:
     section_end = section_start + next_section_match.start() if next_section_match else len(content)
 
     existing = content[section_start:section_end].rstrip("\n")
-    if f"- {line}" in existing.splitlines():
+    if f"- {safe_line}" in existing.splitlines():
         return content
 
-    updated_section = f"{existing}\n- {line}\n" if existing else f"- {line}\n"
+    updated_section = f"{existing}\n- {safe_line}\n" if existing else f"- {safe_line}\n"
     tail = content[section_end:].lstrip("\n")
     if tail:
         updated_section = updated_section + "\n"
@@ -265,7 +282,7 @@ def _combat_template(combat_key: str, enemy_ids: list[str]) -> str:
 
 def _event_template(event_id: str, title: str | None) -> str:
     created_at = _utc_timestamp()
-    title_line = title or ""
+    title_line = _collapse_line(title)
     return (
         "---\n"
         "type: event\n"
@@ -538,6 +555,13 @@ class Sts2KnowledgeBase:
             enemy_ids=enemy_ids,
         )
 
+    def _ensure_contained(self, path: Path) -> None:
+        if path.is_symlink():
+            raise ValueError(f"Refusing to access symlinked knowledge path: {path.name}")
+        root = self._root_dir.resolve()
+        if not path.resolve().is_relative_to(root):
+            raise ValueError(f"Knowledge path escapes root directory: {path.name}")
+
     def resolve_combat_entry_by_key(
         self,
         combat_key: str,
@@ -546,6 +570,7 @@ class Sts2KnowledgeBase:
     ) -> KnowledgeEntry:
         normalized_key = _normalize_combat_key(combat_key)
         path = self._root_dir / "combat" / "global" / _combat_group_kind_from_key(normalized_key) / f"{normalized_key}.md"
+        self._ensure_contained(path)
         resolved_enemy_ids = enemy_ids or _enemy_ids_from_combat_key(normalized_key)
         if not create_if_missing and not path.exists():
             return KnowledgeEntry("combat", normalized_key, path, self._root_dir, False, "")
@@ -575,6 +600,7 @@ class Sts2KnowledgeBase:
             raise ValueError("event_id must not be empty.")
 
         path = self._root_dir / "events" / "global" / f"{normalized_event_id}.md"
+        self._ensure_contained(path)
         if not create_if_missing and not path.exists():
             return KnowledgeEntry("event", normalized_event_id, path, self._root_dir, False, "")
         with self._lock():

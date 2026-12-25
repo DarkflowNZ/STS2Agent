@@ -69,11 +69,13 @@ internal static class TextToolCallParser
         var extracted = new List<LlmToolCall>();
         var remainder = new StringBuilder(content.Length);
         var cursor = 0;
+        var noMoreGemmaClose = false;
+        var noMoreXmlClose = false;
 
         while (cursor < content.Length)
         {
-            var nextGemma = hasGemma ? content.IndexOf(GemmaOpen, cursor, StringComparison.Ordinal) : -1;
-            var nextXml = hasXml ? content.IndexOf(XmlOpen, cursor, StringComparison.Ordinal) : -1;
+            var nextGemma = hasGemma && !noMoreGemmaClose ? content.IndexOf(GemmaOpen, cursor, StringComparison.Ordinal) : -1;
+            var nextXml = hasXml && !noMoreXmlClose ? content.IndexOf(XmlOpen, cursor, StringComparison.Ordinal) : -1;
             if (nextGemma < 0 && nextXml < 0)
             {
                 remainder.Append(content, cursor, content.Length - cursor);
@@ -89,6 +91,14 @@ internal static class TextToolCallParser
             var bodyStart = openIndex + openTag.Length;
             if (isGemma)
             {
+                if (content.IndexOf(GemmaClose, bodyStart, StringComparison.Ordinal) < 0)
+                {
+                    noMoreGemmaClose = true;
+                    remainder.Append(content, openIndex, openTag.Length);
+                    cursor = bodyStart;
+                    continue;
+                }
+
                 if (TryParseGemmaAt(content, bodyStart, extracted.Count + 1, out var gemmaCall, out var endIndex) &&
                     gemmaCall != null)
                 {
@@ -97,7 +107,7 @@ internal static class TextToolCallParser
                     continue;
                 }
 
-                var nextOpen = FindNextOpenTag(content, bodyStart, hasGemma, hasXml);
+                var nextOpen = FindNextOpenTag(content, bodyStart, hasGemma && !noMoreGemmaClose, hasXml && !noMoreXmlClose);
                 if (nextOpen >= 0)
                 {
                     remainder.Append(content, openIndex, nextOpen - openIndex);
@@ -108,6 +118,7 @@ internal static class TextToolCallParser
                 var gemmaClose = content.IndexOf(GemmaClose, bodyStart, StringComparison.Ordinal);
                 if (gemmaClose < 0)
                 {
+                    noMoreGemmaClose = true;
                     remainder.Append(content, openIndex, content.Length - openIndex);
                     break;
                 }
@@ -120,7 +131,8 @@ internal static class TextToolCallParser
             var closeIndex = content.IndexOf(closeTag, bodyStart, StringComparison.Ordinal);
             if (closeIndex < 0)
             {
-                var nextOpen = FindNextOpenTag(content, bodyStart, hasGemma, hasXml);
+                noMoreXmlClose = true;
+                var nextOpen = FindNextOpenTag(content, bodyStart, hasGemma && !noMoreGemmaClose, false);
                 if (nextOpen >= 0)
                 {
                     remainder.Append(content, openIndex, nextOpen - openIndex);
@@ -140,7 +152,7 @@ internal static class TextToolCallParser
             }
             else
             {
-                var nextOpen = FindNextOpenTag(content, bodyStart, hasGemma, hasXml);
+                var nextOpen = FindNextOpenTag(content, bodyStart, hasGemma && !noMoreGemmaClose, hasXml && !noMoreXmlClose);
                 if (nextOpen >= 0 && nextOpen < closeIndex)
                 {
                     remainder.Append(content, openIndex, nextOpen - openIndex);
@@ -307,7 +319,7 @@ internal static class TextToolCallParser
 
             argsJson = Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
         {
             return false;
         }
@@ -670,7 +682,30 @@ internal static class TextToolCallParser
                             return false;
                         }
 
-                        sb.Append((char)codeUnit);
+                        var decoded = (char)codeUnit;
+                        if (char.IsHighSurrogate(decoded))
+                        {
+                            if (_pos + 10 <= _text.Length && _text[_pos + 4] == '\\' && _text[_pos + 5] == 'u'
+                                && ushort.TryParse(_text.AsSpan(_pos + 6, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var lowUnit)
+                                && char.IsLowSurrogate((char)lowUnit))
+                            {
+                                sb.Append(decoded);
+                                sb.Append((char)lowUnit);
+                                _pos += 10;
+                                break;
+                            }
+                            sb.Append('\uFFFD');
+                            _pos += 4;
+                            break;
+                        }
+                        if (char.IsLowSurrogate(decoded))
+                        {
+                            sb.Append('\uFFFD');
+                            _pos += 4;
+                            break;
+                        }
+
+                        sb.Append(decoded);
                         _pos += 4;
                         break;
                     default:

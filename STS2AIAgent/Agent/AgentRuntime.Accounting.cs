@@ -80,7 +80,8 @@ internal sealed partial class AgentRuntime
                     index == 0 ? (step.Reason ?? result.ActionReason ?? result.Reasoning) : step.Reason,
                     step.Fingerprint,
                     index == 0 ? result.RequestsSpent : 0,
-                    index == 0 ? result.Usage?.TotalTokens : 0,
+                    index == 0 ? result.Usage?.TotalTokens : (result.Usage != null ? 0 : null),
+                    jevAttempt: index == 0 && result.Confidence == null && result.JevElapsedMilliseconds != null,
                     metrics: new DecisionMetrics(
                         index == 0 ? result.ToolRounds : null,
                         index == 0 ? result.ReadToolRounds : null,

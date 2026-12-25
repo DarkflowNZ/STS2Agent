@@ -258,12 +258,15 @@ internal static class TurnPlanPolicy
                 return TurnPlanStopReasons.TurnChanged;
             }
 
-            var planCids = Hand(plan).Select(card => ReadUInt(card, "cid")).Where(cid => cid != null).ToHashSet();
+            var planHand = Hand(plan);
+            var hasHandData = plan.TryGetProperty("combat", out var planCombat) && planCombat.ValueKind == JsonValueKind.Object
+                && planCombat.TryGetProperty("hand", out var planHandEl) && planHandEl.ValueKind == JsonValueKind.Array;
+            var planCids = planHand.Select(card => ReadUInt(card, "cid")).Where(cid => cid != null).ToHashSet();
             // Newly drawn cards only invalidate a plan when at least one is playable/unknown OR
             // carries a harmful unplayable side-effect (turn-end damage/debuff, draw energy loss,
             // or play-count cap such as Burn/Regret/BadLuck/Void/Normality). Benign unplayable
             // draws (e.g. Wound/Dazed or 0-energy leftovers) should not waste an LLM turn.
-            if (planCids.Count > 0 && Hand(current).Any(card =>
+            if (hasHandData && (planCids.Count > 0 || planHand.Count == 0) && Hand(current).Any(card =>
                     ReadUInt(card, "cid") is { } cid && !planCids.Contains(cid)
                     && (ReadBool(card, "playable") != false || IsHarmfulUnplayableCard(card))))
             {

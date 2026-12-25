@@ -193,13 +193,14 @@ internal sealed partial class AgentOverlayHost
     /// <summary>The footer's test button: starts a main-model test, or cancels the one running.</summary>
     private void ToggleFooterModelTest()
     {
-        if (_modelTestCancellation != null)
+        var active = Volatile.Read(ref _modelTestCancellation);
+        if (active != null)
         {
-            _modelTestCancellation.Cancel();
+            try { active.Cancel(); } catch (ObjectDisposedException) { }
             return;
         }
 
-        _ = TestConnectionAsync();
+        FireAndForget(TestConnectionAsync(), "footer model test");
     }
 
     private void RefreshModelTestControls()
@@ -223,7 +224,7 @@ internal sealed partial class AgentOverlayHost
         modelId ??= AgentRuntime.Instance.Settings.TryResolvePlayModel()?.Model.Id;
         if (modelId == null) { SetSaveStatus(FirstRunSetup.SettingsHint); return; }
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        _modelTestCancellation = cancellation;
+        Volatile.Write(ref _modelTestCancellation, cancellation);
         RefreshModelTestControls();
         SetSaveStatus(Loc.T("正在测试…（最多 45 秒）"));
         string result;
@@ -234,21 +235,22 @@ internal sealed partial class AgentOverlayHost
             completed = true;
             // Companion pause/ack has its own status and deadline. Do not extend the model test's
             // 45-second cancellation UI while a teammate finishes an already-submitted action.
-            _ = SaveSettingsAndSyncJevAsync();
+            FireAndForget(SaveSettingsAndSyncJevAsync(), "sync companion after model test");
         }
         catch (OperationCanceledException)
         {
             result = cancellation.IsCancellationRequested ? Loc.T("已取消或超时，配置已保留。") : Loc.T("已取消。");
         }
         catch (Exception ex) { result = DiagnosticExport.Redact(ex.Message); }
-        finally { _modelTestCancellation = null; }
+        finally { Interlocked.CompareExchange(ref _modelTestCancellation, null, cancellation); }
         // Only a test that ran to the end offers the jump; a cancelled or crashed retest of a model that
         // was already verified did not just pass anything.
-        _offerGoPlay = completed && FirstRunSetup.Evaluate(AgentRuntime.Instance.Settings).ReadyToInvite;
+        var readyToGoPlay = completed && FirstRunSetup.Evaluate(AgentRuntime.Instance.Settings).ReadyToInvite;
         try
         {
             await GameThread.InvokeAsync(() =>
             {
+                _offerGoPlay = readyToGoPlay;
                 if (_panel == null || !GodotObject.IsInstanceValid(_panel) || !_panel.IsInsideTree()) return;
                 // A rebuild redraws every badge and the first-run lines, but it also resets every editor to
                 // the saved settings. Edits typed while the test ran (it can take 45 seconds) would be lost,

@@ -45,6 +45,11 @@ public abstract class HttpResponseData
     public abstract void SetHeader(string name, string value);
     // The transport chooses wire framing for a response without a fixed length.
     public abstract void EnableStreaming();
+    internal virtual bool TryEnableStreaming()
+    {
+        EnableStreaming();
+        return true;
+    }
     public abstract Task CompleteAsync();
     public abstract void Abort();
 }

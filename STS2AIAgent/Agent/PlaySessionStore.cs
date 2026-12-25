@@ -199,6 +199,7 @@ internal sealed class PlaySessionStore
                     state_fingerprint = DiagnosticExport.Redact(entry.state_fingerprint),
                     confidence = entry.confidence is >= 0 and <= 1 ? entry.confidence : null,
                     option_ids = entry.option_ids == null ? null : entry.option_ids.Select(id => DiagnosticExport.Redact(id ?? "")).ToArray(),
+                    probabilities = entry.probabilities == null ? null : NormalizeProbabilities(entry.probabilities),
                     strategy_updated_at = DiagnosticExport.Redact(entry.strategy_updated_at)
                 })
                 .TakeLast(MaxDecisions)
@@ -212,6 +213,18 @@ internal sealed class PlaySessionStore
             Decisions = decisions,
             Strategy = record.Strategy == null ? null : NormalizeStrategy(record.Strategy)
         };
+    }
+
+    private static Dictionary<string, double>? NormalizeProbabilities(IReadOnlyDictionary<string, double> source)
+    {
+        var result = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var (key, value) in source)
+        {
+            if (result.Count >= DecisionLog.MaxOfferedOptionIds) break;
+            if (!double.IsFinite(value)) continue;
+            result[DiagnosticExport.Redact(key ?? "unknown")] = Math.Clamp(value, 0.0, 1.0);
+        }
+        return result.Count > 0 ? result : null;
     }
 
     private static PlayStrategy NormalizeStrategy(PlayStrategy strategy) => strategy with

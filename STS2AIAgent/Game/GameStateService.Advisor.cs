@@ -69,7 +69,8 @@ internal static partial class GameStateService
                                     evtId ?? (string.IsNullOrWhiteSpace(eventPayload.event_id) ? null : AdvisorIds.NormalizeId(eventPayload.event_id)),
                                     optId,
                                     null,
-                                    o.will_kill_player);
+                                    o.will_kill_player,
+                                    o.index);
                             })
                             .ToArray()),
 
@@ -81,11 +82,20 @@ internal static partial class GameStateService
                 _ => null
             };
         }
-        catch
+        catch (Exception ex)
         {
+            if (SectionFaults.RecordFault($"advisor:{screen}", ex, DateTimeOffset.UtcNow))
+            {
+                MegaCrit.Sts2.Core.Logging.Log.Warn($"[STS2AIAgent] Advisor section 'advisor:{screen}' failed ({ex.GetType().Name}): {ex.Message}");
+            }
             return null;
         }
     }
+
+    private sealed record CachedRouteAdvice(string Key, object Value);
+    private static readonly object RouteAdviceCacheGate = new();
+    private static readonly LinkedList<CachedRouteAdvice> RouteAdviceCache = new();
+    private const int MaxRouteAdviceCacheEntries = 4;
 
     private static object? BuildAdvisorRouteAdvice(MapPayload map, RunPayload? run, CardModel[] liveDeck)
     {
@@ -97,6 +107,21 @@ internal static partial class GameStateService
         try
         {
             var context = BuildAdvisorRunContext(run, liveDeck, map);
+            var damage = EncounterDamageClient.Immediate(Math.Clamp(context.Act, 1, 3), context.Character);
+            var curCoord = map.current_node is { } cn ? $"{cn.row},{cn.col}" : "none";
+            var availCoords = string.Join(";", map.available_nodes.OrderBy(n => n.index).Select(n => $"{n.index}:{n.row},{n.col}"));
+            var cacheKey = $"{context.Character}|{context.Ascension}|{map.map_generation_count}|{context.Act}|{context.Floor}|{context.Hp}|{context.MaxHp}|{context.Gold}|{curCoord}|{availCoords}|{damage.Monster}|{damage.Elite}|{damage.Boss}";
+            lock (RouteAdviceCacheGate)
+            {
+                foreach (var entry in RouteAdviceCache)
+                {
+                    if (string.Equals(entry.Key, cacheKey, StringComparison.Ordinal))
+                    {
+                        return entry.Value;
+                    }
+                }
+            }
+
             var nodes = new Dictionary<string, RouteNode>(StringComparer.Ordinal);
             foreach (var node in map.nodes)
             {
@@ -156,7 +181,7 @@ internal static partial class GameStateService
                 });
             }
 
-            return new
+            var advice = new
             {
                 source = "build_advisor",
                 paths_evaluated = plan.PathCount,
@@ -164,9 +189,22 @@ internal static partial class GameStateService
                 options,
                 note = "advisory_hp_simulation"
             };
+            lock (RouteAdviceCacheGate)
+            {
+                RouteAdviceCache.AddFirst(new CachedRouteAdvice(cacheKey, advice));
+                while (RouteAdviceCache.Count > MaxRouteAdviceCacheEntries)
+                {
+                    RouteAdviceCache.RemoveLast();
+                }
+            }
+            return advice;
         }
-        catch
+        catch (Exception ex)
         {
+            if (SectionFaults.RecordFault("advisor:route_advice", ex, DateTimeOffset.UtcNow))
+            {
+                MegaCrit.Sts2.Core.Logging.Log.Warn($"[STS2AIAgent] Advisor section 'advisor:route_advice' failed ({ex.GetType().Name}): {ex.Message}");
+            }
             return null;
         }
     }
@@ -217,13 +255,7 @@ internal static partial class GameStateService
 
         var avgCost = costCount == 0 ? 0m : costSum / costCount;
         var act = int.TryParse(run.act_id, out var actIndex) ? actIndex + 1 : 1;
-        var routeSnapshot = map is { available_nodes.Length: > 0 }
-            ? new RouteSnapshot(
-                map.current_node is { } cur
-                    ? NormalizeAdvisorNodeType(map.nodes.FirstOrDefault(n => n.row == cur.row && n.col == cur.col)?.node_type)
-                    : "unknown",
-                map.available_nodes.Select(n => new RouteOption([NormalizeAdvisorNodeType(n.node_type)])).ToArray())
-            : RouteSnapshot.Empty;
+        var routeSnapshot = BuildAdvisorRouteSnapshot(map);
 
         var teammates = run.players
             .Where(p => !p.is_local && p.is_alive && p.deck != null)
@@ -258,6 +290,64 @@ internal static partial class GameStateService
             PotionSlots = run.potions.Length,
             Teammates = teammates
         };
+    }
+
+    private static RouteSnapshot BuildAdvisorRouteSnapshot(MapPayload? map)
+    {
+        if (map == null)
+        {
+            return RouteSnapshot.Empty;
+        }
+
+        if (map.available_nodes.Length > 0)
+        {
+            return new RouteSnapshot(
+                map.current_node is { } cur
+                    ? NormalizeAdvisorNodeType(map.nodes.FirstOrDefault(n => n.row == cur.row && n.col == cur.col)?.node_type)
+                    : "unknown",
+                map.available_nodes.Select(n => new RouteOption([NormalizeAdvisorNodeType(n.node_type)])).ToArray());
+        }
+
+        if (map.current_node is not { } current || map.nodes.Length == 0)
+        {
+            return RouteSnapshot.Empty;
+        }
+
+        var byCoord = new Dictionary<(int Row, int Col), MapGraphNodePayload>();
+        foreach (var node in map.nodes)
+        {
+            byCoord.TryAdd((node.row, node.col), node);
+        }
+
+        if (!byCoord.TryGetValue((current.row, current.col), out var curNode) || curNode.children.Length == 0)
+        {
+            return RouteSnapshot.Empty;
+        }
+
+        var options = new List<RouteOption>();
+        void CollectPaths(MapGraphNodePayload node, List<string> trail, int depth)
+        {
+            if (trail.Count >= 3 || depth >= 3 || node.children.Length == 0 || options.Count >= 16)
+            {
+                if (trail.Count > 0) options.Add(new RouteOption(trail.ToArray()));
+                return;
+            }
+            var expanded = false;
+            foreach (var childCoord in node.children)
+            {
+                if (!byCoord.TryGetValue((childCoord.row, childCoord.col), out var child)) continue;
+                expanded = true;
+                trail.Add(NormalizeAdvisorNodeType(child.node_type));
+                CollectPaths(child, trail, depth + 1);
+                trail.RemoveAt(trail.Count - 1);
+            }
+            if (!expanded && trail.Count > 0) options.Add(new RouteOption(trail.ToArray()));
+        }
+
+        CollectPaths(curNode, [], 0);
+        return options.Count > 0
+            ? new RouteSnapshot(NormalizeAdvisorNodeType(curNode.node_type), options)
+            : RouteSnapshot.Empty;
     }
 
     private static string NormalizeAdvisorNodeType(string? nodeType)

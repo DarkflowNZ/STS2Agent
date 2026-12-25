@@ -438,10 +438,8 @@ internal sealed partial class AgentLoop
                         accumulatedUsage = LlmUsage.Combine(accumulatedUsage, completion.Usage);
                     }
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (NonCombatOnlyYieldException) { throw; }
                 catch (ContextDispatchException ex)
                 {
                     exchange.FinishRound(null, ex.Message);
@@ -449,8 +447,9 @@ internal sealed partial class AgentLoop
                 }
                 catch (Exception ex)
                 {
-                    exchange.FinishRound(null, ex.Message);
-                    return Receipt(ex.Message,
+                    var safeMessage = DiagnosticExport.Redact(ex.Message);
+                    exchange.FinishRound(null, safeMessage);
+                    return Receipt(safeMessage,
                         requiresConfiguration: ex is LlmException { IsContextLimit: false, StatusCode: >= 400 and < 500 and not 408 and not 429 },
                         failureKind: FailureKinds.Of(ex) ?? FailureKinds.Transport);
                 }
@@ -693,6 +692,7 @@ internal sealed partial class AgentLoop
             var completion = await client.CompleteAsync(new LlmRequest
             {
                 Model = vision.Model.Model,
+                Stream = false,
                 Messages = new[]
                 {
                     LlmMessage.System("Describe this Slay the Spire 2 screenshot for a non-vision gameplay model. Focus on screen type, visible cards, enemies, rewards, and UI prompts. Be concise."),

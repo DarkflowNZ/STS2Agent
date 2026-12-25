@@ -106,12 +106,13 @@ internal static class ProactiveChatPolicy
 /// </remarks>
 internal sealed class ProactiveChatSession
 {
+    private readonly object _gate = new();
     private int _messagesSent;
     private DateTimeOffset? _lastSentAt;
 
-    public int MessagesSent => _messagesSent;
+    public int MessagesSent { get { lock (_gate) return _messagesSent; } }
 
-    public DateTimeOffset? LastSentAt => _lastSentAt;
+    public DateTimeOffset? LastSentAt { get { lock (_gate) return _lastSentAt; } }
 
     public ProactiveChatDecision Decide(
         bool enabled,
@@ -120,27 +121,33 @@ internal sealed class ProactiveChatSession
         ProactiveChatMoment moment,
         DateTimeOffset now)
     {
-        var since = _lastSentAt is { } last ? now - last : (TimeSpan?)null;
-        var decision = ProactiveChatPolicy.Decide(new ProactiveChatInput(
-            enabled,
-            playRunning,
-            budgetBlock,
-            _messagesSent,
-            since,
-            moment));
-        if (decision.Send)
+        lock (_gate)
         {
-            _messagesSent++;
-            _lastSentAt = now;
-        }
+            var since = _lastSentAt is { } last ? now - last : (TimeSpan?)null;
+            var decision = ProactiveChatPolicy.Decide(new ProactiveChatInput(
+                enabled,
+                playRunning,
+                budgetBlock,
+                _messagesSent,
+                since,
+                moment));
+            if (decision.Send)
+            {
+                _messagesSent++;
+                _lastSentAt = now;
+            }
 
-        return decision;
+            return decision;
+        }
     }
 
     public void Reset()
     {
-        _messagesSent = 0;
-        _lastSentAt = null;
+        lock (_gate)
+        {
+            _messagesSent = 0;
+            _lastSentAt = null;
+        }
     }
 
     /// <summary>

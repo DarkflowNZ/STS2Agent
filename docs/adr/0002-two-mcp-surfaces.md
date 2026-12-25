@@ -92,5 +92,5 @@ v0.12.4 的教训是：改 agent 能看见的判断面，离线全绿不算数�
 ## 相关
 
 - [ADR 0001：动作面只保留一份判断](0001-single-action-surface.md)
-- [架构约束](../../.trellis/spec/mod/architecture.md)
+- 架构约束：`AGENTS.md`
 - `mcp_server/tests/test_native_tool_alignment.py`

@@ -103,8 +103,10 @@ class Sts2Client(Sts2ActionMethods):
         self._pool = KeepAlivePool(self._base_url)
 
     @property
-    def base_url(self) -> str:
-        return self._base_url
+    def base_url(self) -> str: return self._base_url
+    def close(self) -> None: self._pool.close()
+    def __enter__(self) -> Sts2Client: return self
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool: self.close(); return False
 
     def get_health(self) -> dict[str, Any]:
         return self._request("GET", "/health")
@@ -425,7 +427,8 @@ class Sts2Client(Sts2ActionMethods):
             headers["Content-Type"] = "application/json; charset=utf-8"
 
         last_error: Sts2ApiError | None = None
-        retry_count = 0 if action_post else self._max_retries
+        non_idempotent_post = method.upper() == "POST" and not action_post
+        retry_count = 0 if (action_post or non_idempotent_post) else self._max_retries
         attempts = 1 + retry_count
 
         for attempt in range(attempts):

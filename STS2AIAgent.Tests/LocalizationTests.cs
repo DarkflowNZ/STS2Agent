@@ -72,7 +72,6 @@ internal static class LocalizationTests
         try
         {
             Loc.SetLanguage("eng");
-            Loc.SetLanguage("eng");
             var text = Loc.T("{0}费");
             Assert.True(text.Length > 0, "A missing argument must still produce text.");
         }

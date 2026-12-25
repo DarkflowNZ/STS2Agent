@@ -107,7 +107,7 @@ internal sealed partial class AgentOverlayHost
         _chatInput.PlaceholderText = Loc.T("输入消息…");
         _chatInput.CustomMinimumSize = new Vector2(UiFactory.MinReflowWidth, 52);
         column.AddChild(_chatInput);
-        _sendButton = UiFactory.Button(Loc.T("发送"), () => _ = SendChatAsync(), UiFactory.ButtonKind.Primary);
+        _sendButton = UiFactory.Button(Loc.T("发送"), () => FireAndForget(SendChatAsync(), "send chat"), UiFactory.ButtonKind.Primary);
         var clear = UiFactory.Button(Loc.T("清空"), () => AgentRuntime.Instance.ClearChat(), UiFactory.ButtonKind.Ghost);
         column.AddChild(UiFactory.Row(_sendButton, clear));
 

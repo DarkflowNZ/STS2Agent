@@ -5,7 +5,7 @@
 发布前按以下入口核对：
 
 1. [当前状态与验收边界](../PRODUCT_PLAN_CURRENT.md)：确认候选版本、已有证据和剩余缺口，不能将历史测试结果视为新候选已通过。
-2. [发布与验证规范](../.trellis/spec/operations/validation-and-release.md)：核对版本来源、命令及副作用。
+2. 验证与发布指令（仓库根目录 `AGENTS.md`）：核对离线验证命令、构建/打包脚本及副作用。
 3. [发布预检](../scripts/preflight-release.ps1)：运行静态门槛；预检通过不等于实机加载或游玩通过。
 4. [发布打包](../scripts/package-release.ps1)：通过两版游戏兼容门禁后生成发布 ZIP。
 5. [创意工坊说明](../steam-workshop/README.md)：按目标渠道检查物品、可见性、订阅版本和实际加载；上传成功不能替代订阅加载验收。

@@ -19,7 +19,7 @@ internal static class CompanionStartupFile
 
     internal static void Write(string path, State state)
     {
-        var temporary = path + ".tmp";
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllText(temporary, JsonSerializer.Serialize(state));
@@ -27,7 +27,7 @@ internal static class CompanionStartupFile
         }
         finally
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
+            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
         }
     }
 

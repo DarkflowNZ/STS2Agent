@@ -25,7 +25,16 @@ internal static class CompanionPortFile
     {
         try
         {
-            var text = File.ReadAllText(PathFor(pid)).Trim();
+            var path = PathFor(pid);
+            var attrs = File.GetAttributes(path);
+            if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                return null;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var buffer = new byte[64];
+            var read = stream.Read(buffer, 0, buffer.Length);
+            if (read <= 0 || read == buffer.Length)
+                return null;
+            var text = System.Text.Encoding.UTF8.GetString(buffer, 0, read).Trim();
             return int.TryParse(text, out var port) && port is > 0 and <= 65535 ? port : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

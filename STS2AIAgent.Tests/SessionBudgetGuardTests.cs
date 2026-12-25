@@ -299,7 +299,9 @@ internal static class SessionBudgetGuardTests
         Assert.False(reload.Contains("CreateBudgetGuard", StringComparison.Ordinal), "ReloadSettings must not recreate the budget guard.");
         Assert.False(reload.Contains("_budgetGuard =", StringComparison.Ordinal), "ReloadSettings must keep the existing guard instance.");
 
-        Assert.Contains("_budgetGuard = _settings.CreateBudgetGuard()", reset, StringComparison.Ordinal);
+        Assert.Contains("_budgetGuard.ResetCounts()", reset, StringComparison.Ordinal);
+        Assert.False(reset.Contains("CreateBudgetGuard", StringComparison.Ordinal), "TryResetSessionStats must reset counters in place instead of replacing the guard.");
+        Assert.False(reset.Contains("_budgetGuard =", StringComparison.Ordinal), "TryResetSessionStats must keep the existing guard instance.");
     }
 
     public static void Observe_ZeroRequestsSpent_DoesNotInventARequest()

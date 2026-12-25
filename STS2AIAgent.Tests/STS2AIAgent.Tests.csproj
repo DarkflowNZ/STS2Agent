@@ -133,6 +133,8 @@
     <Compile Include="..\STS2AIAgent\Agent\JevOptionEnumerator.Numbers.cs" Link="Agent\JevOptionEnumerator.Numbers.cs" />
     <Compile Include="..\STS2AIAgent\Agent\StrategyPlanner.cs" Link="Agent\StrategyPlanner.cs" />
     <Compile Include="..\STS2AIAgent\Agent\JevExecutionDecider.cs" Link="Agent\JevExecutionDecider.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\SpireNetSidecarDecider.cs" Link="Agent\SpireNetSidecarDecider.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\SpireFrameCapture.cs" Link="Agent\SpireFrameCapture.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlaySessionRecord.cs" Link="Agent\PlaySessionRecord.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlaySessionStore.cs" Link="Agent\PlaySessionStore.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlaySessionMemory.cs" Link="Agent\PlaySessionMemory.cs" />

@@ -123,12 +123,18 @@ internal static class LocalSocketTransportTests
 
     public static void OversizedHeaderIsRefused()
     {
-        // The parser is the guard: a header block past the cap is not a request we serve.
-        var head = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: " + new string('a', LocalSocketHttpServer.MaxHeaderBytes) + "\r\n\r\n";
-        Assert.True(
-            LocalSocketHttpServer.RequestParser.Parse(Encoding.ASCII.GetBytes(head), Array.Empty<byte>(), 8080) != null,
-            "Parsing itself succeeds; the reader enforces the cap before this point.");
-        Assert.True(LocalSocketHttpServer.MaxHeaderBytes < LocalSocketHttpServer.MaxRequestBodyBytes);
+        // Header names with whitespace before ':' and HTTP/1.1 requests missing Host must be refused.
+        var badSpace = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length : 5\r\n\r\n";
+        Assert.Null(LocalSocketHttpServer.RequestParser.Parse(Encoding.ASCII.GetBytes(badSpace), Array.Empty<byte>(), 8080));
+
+        var noHost = "GET / HTTP/1.1\r\nAccept: */*\r\n\r\n";
+        Assert.Null(LocalSocketHttpServer.RequestParser.Parse(Encoding.ASCII.GetBytes(noHost), Array.Empty<byte>(), 8080));
+
+        // SocketRequestReader must refuse a header block exceeding MaxHeaderBytes without buffering unbounded bytes.
+        var huge = Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: " + new string('a', LocalSocketHttpServer.MaxHeaderBytes + 64) + "\r\n\r\n");
+        using var stream = new MemoryStream(huge);
+        var reader = new LocalSocketHttpServer.SocketRequestReader(stream, 8080, TimeSpan.FromSeconds(5));
+        Assert.Null(reader.ReadRequestAsync(CancellationToken.None).GetAwaiter().GetResult());
     }
 
     public static void ChunkSizeIsCapped()

@@ -173,9 +173,7 @@ try {
             Copy-Item -LiteralPath $_.FullName -Destination $destination -Force
         }
 
-    $fixtureArchDir = Join-Path $fixture ".trellis/spec/mod"
-    New-Item -ItemType Directory -Path $fixtureArchDir -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repoRoot ".trellis/spec/mod/architecture.md") -Destination $fixtureArchDir
+    Copy-Item -LiteralPath (Join-Path $repoRoot "AGENTS.md") -Destination $fixture
 
     $sourceDocs = Join-Path $repoRoot "docs"
     $fixtureDocs = Join-Path $fixture "docs"
@@ -545,12 +543,12 @@ try {
     # to *both* action surfaces after that duplication was gone. Numbers nobody checks are numbers
     # that drift, and a page that is confidently wrong about the shape of the code is worse than no
     # page at all.
-    $archDoc = Join-Path $fixture ".trellis/spec/mod/architecture.md"
+    $archDoc = Join-Path $fixture "AGENTS.md"
     $originalArch = Read-Utf8 $archDoc
     $archNl = if ($originalArch.Contains([char]13 + [char]10)) { [char]13 + [char]10 } else { [char]10 }
 
     $archRow = ($originalArch -split "`r?`n" | Where-Object { $_ -match "^\| \[GameStateService\.cs\]" } | Select-Object -First 1)
-    if (-not $archRow) { throw "fixture setup failed: architecture.md has no GameStateService.cs row" }
+    if (-not $archRow) { throw "fixture setup failed: AGENTS.md has no GameStateService.cs row" }
     $staleRow = $archRow -replace "\| [\d,]+ \|", "| 8,559 |"
     if ($staleRow -eq $archRow) { throw "fixture setup failed: could not rewrite the line count" }
     Write-Utf8 $archDoc $originalArch.Replace($archRow, $staleRow)
@@ -561,7 +559,7 @@ try {
     # is how someone finds out where the mod's weight is, so a monolith missing from it is one
     # nobody is watching.
     $roomsRow = ($originalArch -split "`r?`n" | Where-Object { $_ -match "^\| \[GameActionService\.Rooms\.cs\]" } | Select-Object -First 1)
-    if (-not $roomsRow) { throw "fixture setup failed: architecture.md has no GameActionService.Rooms.cs row" }
+    if (-not $roomsRow) { throw "fixture setup failed: AGENTS.md has no GameActionService.Rooms.cs row" }
     Write-Utf8 $archDoc $originalArch.Replace($roomsRow + $archNl, "")
     Assert-Case -Name "arch-facts gate rejects a large file the table omits" -Only "arch-facts" -Expect "GameActionService.Rooms.cs"
     Write-Utf8 $archDoc $originalArch

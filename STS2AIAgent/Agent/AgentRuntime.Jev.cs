@@ -1,4 +1,5 @@
 using STS2AIAgent.Config;
+using STS2AIAgent.Game;
 using STS2AIAgent.Llm;
 using STS2AIAgent.Localization;
 
@@ -60,7 +61,7 @@ internal sealed partial class AgentRuntime
         lock (_gate)
         {
             var enabled = InstanceRole.IsCompanion ? _settings.DualLayerCoopEnabled : _settings.DualLayerSoloEnabled;
-            if (!enabled || !_settings.HasJevConfigured() || !PlaySessionStore.IsPersistable(_sessionRunId)
+            if (!enabled || !(_settings.HasSpireNetConfigured() || _settings.HasJevConfigured()) || !PlaySessionStore.IsPersistable(_sessionRunId)
                 || playToken.IsCancellationRequested || _lifetime.IsCancellationRequested) return;
             if (Interlocked.CompareExchange(ref _strategyRefreshInFlight, 1, 0) != 0) return;
             planner = Planner;
@@ -180,6 +181,58 @@ internal sealed partial class AgentRuntime
         }
     }
 
+    private static readonly HttpClient SharedSpireNetProbeHttp = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseProxy = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+        MaxResponseContentBufferSize = 1 * 1024 * 1024
+    };
+
+    private IActionDecider? BuildSpireNetDecider(AgentSettings settings, out bool adapterBound)
+    {
+        adapterBound = false;
+        if (!AgentSettings.IsValidSpireNetUrl(settings.SpireNetSidecarUrl)
+            || !Uri.TryCreate(settings.SpireNetSidecarUrl, UriKind.Absolute, out var baseUri))
+        {
+            NoteEvent("SpireNet sidecar URL is invalid.");
+            return null;
+        }
+
+        void LogSpire(string msg)
+        {
+            NoteEvent(msg);
+            AppendLog(msg);
+        }
+
+        if (!SpireFrameCapture.TryBindAdapter(
+                settings.SpireNetAdapterPath,
+                out var provider,
+                out var error,
+                loadContextAnchor: typeof(MegaCrit.Sts2.Core.Runs.RunManager).Assembly) || provider == null)
+        {
+            LogSpire(error ?? "SpireNet live frame adapter is not wired.");
+            return new SpireNetSidecarDecider(
+                baseUri,
+                captureFrameAsync: null,
+                temperature: settings.SpireNetTemperature,
+                onDiagnostic: LogSpire);
+        }
+
+        adapterBound = true;
+        return new SpireNetSidecarDecider(
+            baseUri,
+            captureFrameAsync: ct => GameThread.InvokeAsync(
+                () => provider.CaptureOnGameThread(),
+                TimeSpan.FromSeconds(5),
+                ct),
+            temperature: settings.SpireNetTemperature,
+            onDiagnostic: LogSpire);
+    }
+
     /// <summary>
     /// When the fast-judgment breaker has paused the cached decider after repeated failures, the time
     /// it tries the service again; null while it is being asked normally.
@@ -190,50 +243,106 @@ internal sealed partial class AgentRuntime
         {
             IActionDecider? decider;
             lock (_gate) decider = _jevDecider;
-            return (decider as JevExecutionDecider)?.PausedUntil;
+            return decider switch
+            {
+                JevExecutionDecider jev => jev.PausedUntil,
+                SpireNetSidecarDecider spire => spire.PausedUntil,
+                _ => null
+            };
         }
     }
 
     /// <summary>The cached decider and the configuration fingerprint it was built from.</summary>
     private IActionDecider? _jevDecider;
     private string _jevDeciderFingerprint = string.Empty;
+    private DateTimeOffset _spireNetNextBindRetryUtc = DateTimeOffset.MinValue;
 
     /// <summary>
-    /// The live decider the loop asks for on every turn. Building the decider once at construction
-    /// froze it to the configuration that existed before the player ever opened settings -- entering
-    /// the Jev key later left the dual-layer toggle permanently dead until a restart. Rebuilds only
-    /// when the Jev configuration fingerprint changes, so a turn that finds the same settings pays
-    /// one string comparison.
+    /// The live decider the loop asks for on every turn. Prefers local Option A SpireNet when
+    /// enabled and valid, otherwise falls back to Jev. Rebuilds only when the configuration
+    /// fingerprint changes, and performs adapter I/O outside <see cref="_gate"/>.
     /// </summary>
     private IActionDecider? ResolveJevDecider()
     {
+        AgentSettings snapshot;
+        bool spireActive;
+        string fingerprint;
         lock (_gate)
         {
-            var fingerprint = _settings.HasJevConfigured()
-                ? string.Join('\n', _settings.JevBaseUrl, _settings.JevApiKey, _settings.JevModel, _settings.JevProtocol, _settings.JevRequestTimeoutSeconds?.ToString() ?? "")
-                : string.Empty;
-            if (fingerprint == _jevDeciderFingerprint)
+            spireActive = _settings.HasSpireNetConfigured();
+            fingerprint = spireActive
+                ? string.Join('\n', "spirenet", _settings.SpireNetSidecarUrl, _settings.SpireNetTemperature.ToString("G", System.Globalization.CultureInfo.InvariantCulture), _settings.SpireNetAdapterPath)
+                : _settings.HasJevConfigured()
+                    ? string.Join('\n', "jev", _settings.JevBaseUrl, _settings.JevApiKey, _settings.JevModel, _settings.JevProtocol, _settings.JevRequestTimeoutSeconds?.ToString() ?? "")
+                    : string.Empty;
+            if (fingerprint == _jevDeciderFingerprint && (!spireActive || _jevDecider != null || DateTimeOffset.UtcNow < _spireNetNextBindRetryUtc))
             {
                 return _jevDecider;
             }
-
-            _jevDeciderFingerprint = fingerprint;
-            _jevDecider = fingerprint.Length == 0 ? null : BuildJevDecider();
-            return _jevDecider;
+            snapshot = SettingsClone.Clone(_settings);
         }
+
+        IActionDecider? built = null;
+        var adapterBound = true;
+        if (fingerprint.Length > 0)
+        {
+            built = spireActive
+                ? BuildSpireNetDecider(snapshot, out adapterBound)
+                : BuildJevDecider();
+        }
+
+        IActionDecider? toDispose = null;
+        IActionDecider? current;
+        lock (_gate)
+        {
+            var latestSpire = _settings.HasSpireNetConfigured();
+            var latestFingerprint = latestSpire
+                ? string.Join('\n', "spirenet", _settings.SpireNetSidecarUrl, _settings.SpireNetTemperature.ToString("G", System.Globalization.CultureInfo.InvariantCulture), _settings.SpireNetAdapterPath)
+                : _settings.HasJevConfigured()
+                    ? string.Join('\n', "jev", _settings.JevBaseUrl, _settings.JevApiKey, _settings.JevModel, _settings.JevProtocol, _settings.JevRequestTimeoutSeconds?.ToString() ?? "")
+                    : string.Empty;
+            if (latestFingerprint != fingerprint)
+            {
+                toDispose = built;
+                current = _jevDecider;
+            }
+            else if (spireActive && !adapterBound)
+            {
+                // Do not permanently cache an unbound decider; throttle re-bind retries instead.
+                toDispose = _jevDecider;
+                _jevDecider = null;
+                _jevDeciderFingerprint = fingerprint;
+                _spireNetNextBindRetryUtc = DateTimeOffset.UtcNow.AddSeconds(10);
+                current = built;
+            }
+            else
+            {
+                toDispose = _jevDecider;
+                _jevDecider = built;
+                _jevDeciderFingerprint = fingerprint;
+                _spireNetNextBindRetryUtc = DateTimeOffset.MinValue;
+                current = built;
+            }
+        }
+
+        if (toDispose is IDisposable disposable)
+        {
+            disposable.Dispose();
+        }
+        return current;
     }
 
     /// <summary>
     /// The dual-layer status the MCP planner briefing reports: whether the mode is on for this
-    /// instance's role, and whether the Jev configuration is complete. Read under the gate so a
-    /// settings save mid-request cannot hand the briefing a torn pair.
+    /// instance's role, and whether a fast decider (SpireNet or Jev) is configured. Read under the
+    /// gate so a settings save mid-request cannot hand the briefing a torn pair.
     /// </summary>
     internal (bool DualLayer, bool JevConfigured) DualLayerStatus()
     {
         lock (_gate)
         {
             return (InstanceRole.IsCompanion ? _settings.DualLayerCoopEnabled : _settings.DualLayerSoloEnabled,
-                _settings.HasJevConfigured());
+                _settings.HasSpireNetConfigured() || _settings.HasJevConfigured());
         }
     }
 
@@ -262,38 +371,80 @@ internal sealed partial class AgentRuntime
     }
 
     /// <summary>
-    /// Validates the fast-judgment configuration with a real round trip: one minimal question in the
-    /// configured format, and the answer (or the classified failure) is what the settings page shows.
+    /// Validates the local SpireNet RL sidecar with a GET /health probe and checks whether the
+    /// configured live frame adapter DLL exists on disk.
     /// </summary>
-    public async Task<string> TestJevConnectionAsync(CancellationToken cancellationToken)
+    public async Task<string> TestSpireNetConnectionAsync(CancellationToken cancellationToken)
     {
         var settings = Settings;
-        if (string.IsNullOrWhiteSpace(settings.JevApiKey))
+        if (!AgentSettings.IsValidSpireNetUrl(settings.SpireNetSidecarUrl)
+            || !Uri.TryCreate(settings.SpireNetSidecarUrl.Trim().TrimEnd('/'), UriKind.Absolute, out var baseUri))
         {
-            return Loc.T("未配置快速判断 API Key。");
+            return Loc.T("SpireNet 侧车地址无效，必须为本机 http:// 回环地址。");
         }
 
-        if (string.IsNullOrWhiteSpace(settings.JevBaseUrl))
-        {
-            return Loc.T("未配置快速判断地址。");
-        }
-
+        var healthUri = new Uri(baseUri, "/health");
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            var timeout = TimeSpan.FromSeconds(settings.JevRequestTimeoutSeconds is > 0 ? settings.JevRequestTimeoutSeconds.Value : 90);
-            // A connection test reports the first answer; retrying a refused or rejected call would only make the screen wait.
-            var client = new JevClient(settings.JevBaseUrl, settings.JevApiKey, settings.JevModel, maxRetries: 0, requestTimeout: timeout,
-                protocol: settings.JevProtocol);
-            return await client.PingAsync(cancellationToken);
+            using var response = await SharedSpireNetProbeHttp.GetAsync(healthUri, deadline.Token);
+            var body = await response.Content.ReadAsStringAsync(deadline.Token);
+            var elapsed = stopwatch.ElapsedMilliseconds;
+            if (!response.IsSuccessStatusCode)
+            {
+                return Loc.T("RL 侧车返回 HTTP {0}（{1} ms）。", (int)response.StatusCode, elapsed);
+            }
+
+            var detailParts = new List<string>();
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    if (root.TryGetProperty("model_file", out var mf) && mf.ValueKind == System.Text.Json.JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(mf.GetString()))
+                        detailParts.Add(mf.GetString()!);
+                    if (root.TryGetProperty("device", out var dev) && dev.ValueKind == System.Text.Json.JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(dev.GetString()))
+                        detailParts.Add(dev.GetString()!);
+                    if (detailParts.Count == 0
+                        && root.TryGetProperty("status", out var st) && st.ValueKind == System.Text.Json.JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(st.GetString()))
+                        detailParts.Add(st.GetString()!);
+                }
+            }
+            catch (System.Text.Json.JsonException) { }
+
+            var summary = detailParts.Count > 0
+                ? Loc.T("RL 侧车已连接（{0}）· {1} ms", string.Join(" · ", detailParts), elapsed)
+                : Loc.T("RL 侧车已连接 · {0} ms", elapsed);
+
+            var adapterPath = settings.SpireNetAdapterPath?.Trim() ?? string.Empty;
+            if (adapterPath.Length == 0)
+            {
+                summary += " · " + Loc.T("未填写适配器 DLL 路径");
+            }
+            else if (!File.Exists(adapterPath))
+            {
+                summary += " · " + Loc.T("找不到适配器 DLL");
+            }
+
+            return summary;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
+        catch (OperationCanceledException)
+        {
+            return Loc.T("RL 侧车连接超时（{0} ms）。", stopwatch.ElapsedMilliseconds);
+        }
         catch (Exception ex)
         {
-            return Loc.T("快速判断连接失败：{0}", DiagnosticExport.Redact(ex.Message)) + $" · {stopwatch.ElapsedMilliseconds} ms";
+            return Loc.T("RL 侧车连接失败：{0}", DiagnosticExport.Redact(ex.Message)) + $" · {stopwatch.ElapsedMilliseconds} ms";
         }
     }
 }

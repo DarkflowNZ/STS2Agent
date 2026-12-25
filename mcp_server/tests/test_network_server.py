@@ -342,7 +342,12 @@ class NetworkAppTests(unittest.TestCase):
         )
         _, _, app, _ = build_network_app(config)
 
-        response = call_route_endpoint(app, "/")
+        anon_response = call_route_endpoint(app, "/")
+        anon_payload = response_payload(anon_response)
+        self.assertEqual(anon_response.status_code, 200)
+        self.assertEqual(anon_payload, {"ok": True, "service": "sts2-network-mcp", "auth_enabled": True})
+
+        response = call_route_endpoint_with(app, "/", FakeRequest("Bearer shared-secret"))
         payload = response_payload(response)
 
         self.assertEqual(response.status_code, 200)

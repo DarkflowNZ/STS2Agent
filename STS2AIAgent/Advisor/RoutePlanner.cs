@@ -48,16 +48,25 @@ internal static class RoutePlanner
     public static RoutePlan Plan(AdvisorRunContext context, RouteGraph graph, RouteDamage damage)
     {
         var paths = new List<IReadOnlyList<string>>();
-        void Walk(string id, List<string> trail)
+        var perStartLimit = Math.Max(2_000, PathLimit / Math.Max(1, graph.Starts.Count));
+        void Walk(string id, List<string> trail, ref int startCount)
         {
-            if (paths.Count >= PathLimit || !graph.Nodes.TryGetValue(id, out var node) || trail.Contains(id)) return;
+            if (startCount >= perStartLimit || !graph.Nodes.TryGetValue(id, out var node) || trail.Contains(id)) return;
             trail.Add(id);
             var children = node.Children.Where(x => graph.Nodes.ContainsKey(x) && !trail.Contains(x)).ToArray();
-            if (children.Length == 0 || node.Type == "boss") paths.Add(trail.ToArray());
-            else foreach (var child in children) Walk(child, trail);
+            if (children.Length == 0 || node.Type == "boss")
+            {
+                paths.Add(trail.ToArray());
+                startCount++;
+            }
+            else foreach (var child in children) Walk(child, trail, ref startCount);
             trail.RemoveAt(trail.Count - 1);
         }
-        foreach (var start in graph.Starts) Walk(start, []);
+        foreach (var start in graph.Starts)
+        {
+            var startCount = 0;
+            Walk(start, [], ref startCount);
+        }
         var evaluated = paths
             .Select(path => Evaluate(context, path.Select(id => graph.Nodes[id]).ToArray(), damage))
             .OrderByDescending(x => x.Score)
@@ -75,7 +84,7 @@ internal static class RoutePlanner
             }
         }
         if (best is not null) best = best with { Nodes = best.Nodes.Select(x => x with { OnBest = true }).ToArray() };
-        var top = evaluated.GroupBy(x => x.Nodes.FirstOrDefault()?.Id).Select(g => g.First()).Take(3).ToArray();
+        var top = evaluated.GroupBy(x => x.Nodes.FirstOrDefault()?.Id).Select(g => g.First()).ToArray();
         return new RoutePlan(best, top, byNode, paths.Count);
     }
 
@@ -134,20 +143,23 @@ internal static class RoutePlanner
         var totals = new Dictionary<string, (decimal Weight, decimal Damage, decimal Fatal)>();
         foreach (var row in rows.EnumerateArray())
         {
-            var room = row.TryGetProperty("room_type", out var r) ? r.GetString() ?? "" : "";
-            var total = row.TryGetProperty("total", out var t) ? t.GetDecimal() : 0m;
-            var avg = row.TryGetProperty("avg_damage", out var a) && a.ValueKind == JsonValueKind.Number ? a.GetDecimal() : 0m;
-            var fatal = row.TryGetProperty("fatal", out var f) ? f.GetDecimal() : 0m;
+            if (row.ValueKind != JsonValueKind.Object) continue;
+            var room = row.TryGetProperty("room_type", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "" : "";
+            var total = row.TryGetProperty("total", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetDecimal(out var tv) ? tv : 0m;
+            var avg = row.TryGetProperty("avg_damage", out var a) && a.ValueKind == JsonValueKind.Number && a.TryGetDecimal(out var av) ? av : 0m;
+            var fatal = row.TryGetProperty("fatal", out var f) && f.ValueKind == JsonValueKind.Number && f.TryGetDecimal(out var fv) ? fv : 0m;
             if (row.TryGetProperty("characters", out var characters) && characters.ValueKind == JsonValueKind.Array)
             {
                 foreach (var c in characters.EnumerateArray())
                 {
-                    if (string.Equals(c.GetProperty("character").GetString(), key, StringComparison.OrdinalIgnoreCase) &&
-                        c.GetProperty("total").GetDecimal() >= 500m)
+                    if (c.ValueKind != JsonValueKind.Object) continue;
+                    var charName = c.TryGetProperty("character", out var cn) && cn.ValueKind == JsonValueKind.String ? cn.GetString() : null;
+                    var charTotal = c.TryGetProperty("total", out var ct) && ct.ValueKind == JsonValueKind.Number && ct.TryGetDecimal(out var ctv) ? ctv : 0m;
+                    if (string.Equals(charName, key, StringComparison.OrdinalIgnoreCase) && charTotal >= 500m)
                     {
-                        total = c.GetProperty("total").GetDecimal();
-                        avg = c.GetProperty("avg_damage").GetDecimal();
-                        fatal = c.TryGetProperty("fatal", out var cf) ? cf.GetDecimal() : fatal;
+                        total = charTotal;
+                        avg = c.TryGetProperty("avg_damage", out var ca) && ca.ValueKind == JsonValueKind.Number && ca.TryGetDecimal(out var cav) ? cav : avg;
+                        fatal = c.TryGetProperty("fatal", out var cf) && cf.ValueKind == JsonValueKind.Number && cf.TryGetDecimal(out var cfv) ? cfv : fatal;
                     }
                 }
             }

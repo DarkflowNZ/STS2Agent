@@ -46,6 +46,38 @@ internal static class SettingsInput
     }
 
     /// <summary>
+    /// A SpireNet sampling temperature between 0 and 2 (0 = greedy). Accepts a dot or a comma as the
+    /// decimal mark; blank, malformed, or out-of-range input returns <c>false</c> so the caller keeps
+    /// the previous value.
+    /// </summary>
+    public static bool TryParseTemperature(string? text, out double value)
+    {
+        value = 0;
+        var trimmed = (text ?? string.Empty).Trim().Replace(',', '.');
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            || !double.IsFinite(parsed)
+            || parsed < 0
+            || parsed > 2)
+        {
+            return false;
+        }
+
+        value = parsed;
+        return true;
+    }
+
+    /// <summary>The sampling temperature as the form shows it: two decimals, always with a dot.</summary>
+    public static string FormatTemperature(double value)
+    {
+        return value.ToString("0.00", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
     /// Optional minimum decision interval in seconds. Blank or 0 disables pacing (<c>null</c>);
     /// positive values up to <see cref="AgentSettings.MaxDecisionIntervalSeconds"/> are rounded to
     /// two decimals; negative or malformed text returns <c>false</c> so the caller keeps the prior setting.

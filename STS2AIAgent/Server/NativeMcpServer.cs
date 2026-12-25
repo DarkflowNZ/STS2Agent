@@ -64,6 +64,7 @@ internal sealed partial class NativeMcpServer
     private readonly Func<(bool DualLayer, bool JevConfigured)>? _dualLayerStatus;
     private const int MaxBatchSize = 32;
     private const int MaxSessionIdLength = 128;
+    private const int MaxActiveSessions = 16;
 
     private sealed class SessionScope
     {
@@ -72,6 +73,8 @@ internal sealed partial class NativeMcpServer
     }
 
     private readonly McpSessionDedup _sessionDedup = new();
+    private readonly LinkedList<string> _knownSessionOrder = new();
+    private readonly HashSet<string> _knownSessions = new(StringComparer.Ordinal);
     private readonly AsyncLocal<SessionScope?> _activeRequestSession = new();
     private readonly string _version;
     private bool _enabled;
@@ -214,10 +217,22 @@ internal sealed partial class NativeMcpServer
             }
 
             using var buffer = new MemoryStream();
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            readCts.CancelAfter(TimeSpan.FromSeconds(15));
             var chunk = new byte[8192];
             while (true)
             {
-                var read = await request.InputStream.ReadAsync(chunk, cancellationToken);
+                int read;
+                try
+                {
+                    read = await request.InputStream.ReadAsync(chunk, readCts.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    var timeoutErr = RestError(408, "request_timeout", "MCP request body timed out.");
+                    await WriteHttpAsync(response, timeoutErr);
+                    return timeoutErr.StatusCode;
+                }
                 if (read <= 0)
                 {
                     break;
@@ -303,16 +318,21 @@ internal sealed partial class NativeMcpServer
 
             if (method == "DELETE")
             {
-                string? previousSessionId;
+                if (scopedHeader == null)
+                {
+                    return RestError(400, "invalid_request", "Mcp-Session-Id header is required for DELETE.");
+                }
+                bool removed;
                 lock (_gate)
                 {
-                    previousSessionId = _sessionId;
-                    if (scopedHeader == null || string.Equals(_sessionId, scopedHeader, StringComparison.Ordinal))
+                    removed = _knownSessions.Remove(scopedHeader);
+                    if (removed) _knownSessionOrder.Remove(scopedHeader);
+                    if (string.Equals(_sessionId, scopedHeader, StringComparison.Ordinal))
                     {
                         _sessionId = null;
                     }
                 }
-                _sessionDedup.ResetSession(scopedHeader ?? previousSessionId);
+                if (removed) _sessionDedup.ResetSession(scopedHeader);
                 scope.SessionId = null;
 
                 return JsonResult(200, new { ok = true });
@@ -457,7 +477,7 @@ internal sealed partial class NativeMcpServer
         }
         catch (Exception ex)
         {
-            return hasId ? RpcError(id, -32603, ex.Message) : null;
+            return hasId ? RpcError(id, -32603, DiagnosticExport.Redact(ex.Message)) : null;
         }
     }
 
@@ -473,6 +493,15 @@ internal sealed partial class NativeMcpServer
         {
             newSession = Guid.NewGuid().ToString("N");
             _sessionId = newSession;
+            if (_knownSessions.Add(newSession))
+            {
+                _knownSessionOrder.AddLast(newSession);
+                while (_knownSessionOrder.Count > MaxActiveSessions && _knownSessionOrder.First is { } oldest)
+                {
+                    _knownSessionOrder.RemoveFirst();
+                    _knownSessions.Remove(oldest.Value);
+                }
+            }
         }
         _sessionDedup.ResetSession(newSession);
         if (_activeRequestSession.Value is { } scope)

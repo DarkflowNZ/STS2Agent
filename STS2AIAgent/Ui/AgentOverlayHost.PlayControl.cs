@@ -266,13 +266,17 @@ internal sealed partial class AgentOverlayHost
         var companion = coopMode ? _companionJev : null;
         var sourceAvailable = !coopMode || (companion != null && _companionJevSource == LocalDualInstanceLauncher.Connection);
         var togglePending = coopMode && companion?.DualLayerCoopEnabled != settings.DualLayerCoopEnabled;
-        _jevStatus.Text = !settings.HasJevConfigured()
-            ? Loc.T("未配置快速判断，请先在「设置」填写。")
+        var spireConfigured = !coopMode && settings.HasSpireNetConfigured();
+        var anyConfigured = spireConfigured || settings.HasJevConfigured();
+        _jevStatus.Text = !anyConfigured
+            ? Loc.T("未启用 RL 模型，请先在「设置 → RL 模型」配置。")
             : coopMode && !sourceAvailable ? Loc.T("队友快速判断状态不可用，请检查连接。")
             : togglePending ? Loc.T("队友快速判断开关尚未同步。")
             : !coopMode && AgentRuntime.Instance.JevPausedUntil is { } resume
-                ? Loc.T("快速判断连续失败，{0} 前由 LLM 接手。", resume.ToLocalTime().ToString("HH:mm:ss"))
-            : Loc.T("快速判断：{0}", settings.JevModel);
+                ? Loc.T("RL 模型连续失败，{0} 前由 LLM 接手。", resume.ToLocalTime().ToString("HH:mm:ss"))
+            : spireConfigured
+                ? Loc.T("RL 模型：SpireNet（{0}）", settings.SpireNetSidecarUrl)
+                : Loc.T("快速判断：{0}", settings.JevModel);
         if (_jevLastChoice != null)
             _jevLastChoice.Text = sourceAvailable ? Trim(coopMode ? companion?.Choice : AgentRuntime.Instance.LastJevChoice, 90) : "-";
         if (_jevProbabilities != null)
@@ -291,7 +295,14 @@ internal sealed partial class AgentOverlayHost
         // The settings that failed to save are on the settings page, with the reason in its footer;
         // the invite used to do nothing at all from the play page.
         if (_settingsDirty) { ShowTab(OverlayTabCatalog.Settings); return; }
-        var settings = HarvestSettings();
+        AgentSettings settings;
+        try { settings = HarvestSettings(); }
+        catch (ArgumentException ex)
+        {
+            SetSaveStatus(DiagnosticExport.Redact(ex.Message));
+            ShowTab(OverlayTabCatalog.Settings);
+            return;
+        }
         var companionAutoPlay = settings.CompanionControlMode != "external";
         await AgentRuntime.Instance.LaunchDualInstanceAsync(settings, companionAutoPlay, CancellationToken.None);
         try { await GameThread.InvokeAsync(RefreshDynamic); }
@@ -303,7 +314,14 @@ internal sealed partial class AgentOverlayHost
         if (_continueLaunching || AgentRuntime.Instance.DualLaunching) return;
         FlushSettingsIfDirty();
         if (_settingsDirty) { ShowTab(OverlayTabCatalog.Settings); return; }
-        var settings = HarvestSettings();
+        AgentSettings settings;
+        try { settings = HarvestSettings(); }
+        catch (ArgumentException ex)
+        {
+            SetSaveStatus(DiagnosticExport.Redact(ex.Message));
+            ShowTab(OverlayTabCatalog.Settings);
+            return;
+        }
         var companionAutoPlay = settings.CompanionControlMode != "external";
         _continueLaunching = true;
         try

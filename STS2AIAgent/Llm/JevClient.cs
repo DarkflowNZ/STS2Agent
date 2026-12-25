@@ -279,6 +279,10 @@ internal sealed class JevClient : IJevClient
         {
             return new AttemptOutcome(null, new JevException("Fast judgment request timed out.", timeout?.IsCancellationRequested == true ? JevExceptionKind.Network : ClassifyCancellation(ex)));
         }
+        catch (FormatException)
+        {
+            return new AttemptOutcome(null, new JevException("Fast judgment API key contains invalid header characters.", JevExceptionKind.Config));
+        }
         catch (HttpRequestException ex)
         {
             return new AttemptOutcome(null, new JevException($"Fast judgment request failed: {SafeText(ex.Message)}", JevExceptionKind.Network));

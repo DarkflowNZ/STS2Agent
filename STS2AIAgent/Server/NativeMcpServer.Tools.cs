@@ -286,12 +286,12 @@ internal sealed partial class NativeMcpServer
         var cardIndex = ReadInt(arguments, "card_index");
         var cardCid = ReadUInt(arguments, "card_cid");
         var rawCardCid = ReadLong(arguments, "card_cid");
-        if (rawCardCid is < 0)
+        if (rawCardCid is < 0 or > uint.MaxValue)
         {
             return (JsonSerializer.Serialize(new
             {
                 error = AgentErrorEnvelope.ToPayload(
-                    new ApiException(400, "invalid_request", $"card_cid {rawCardCid.Value} must be >= 0.")),
+                    new ApiException(400, "invalid_request", $"card_cid {rawCardCid.Value} must be between 0 and {uint.MaxValue}.")),
                 action,
                 card_cid = rawCardCid.Value
             }, JsonOptions), true);

@@ -78,8 +78,15 @@ $releaseBaseName = "sts2-ai-agent-v$version-windows"
 
 $buildScript = Join-Path $ProjectRoot "scripts/build-mod.ps1"
 $stagingModDir = Join-Path $ProjectRoot "build/mods/STS2AIAgent"
-$releaseDir = Get-UniquePath -BasePath (Join-Path $OutputRoot $releaseBaseName)
-$zipPath = Get-UniquePath -BasePath (Join-Path $OutputRoot $releaseBaseName) -Extension ".zip"
+$releaseBasePath = Join-Path $OutputRoot $releaseBaseName
+$releaseDir = $releaseBasePath
+$zipPath = "$releaseBasePath.zip"
+$suffixIndex = 1
+while ((Test-Path -LiteralPath $releaseDir) -or (Test-Path -LiteralPath $zipPath)) {
+    $suffixIndex++
+    $releaseDir = "$releaseBasePath-$suffixIndex"
+    $zipPath = "$releaseBasePath-$suffixIndex.zip"
+}
 
 $modOutputDir = Join-Path $releaseDir "mod"
 $mcpOutputDir = Join-Path $releaseDir "mcp_server"

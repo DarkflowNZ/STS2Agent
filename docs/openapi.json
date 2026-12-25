@@ -227,6 +227,8 @@
               "origin_not_allowed",
               "method_not_allowed",
               "payload_too_large",
+              "request_timeout",
+              "server_busy",
               "unknown_tool"
             ],
             "type": "string"

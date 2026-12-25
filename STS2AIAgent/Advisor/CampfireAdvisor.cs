@@ -99,7 +99,7 @@ internal static class CampfireAdvisor
                 return (14m + late, "grants pet relic for the rest of the run");
             case Kindle:
             {
-                var left = extras.KindleLeft ?? 0;
+                if (extras.KindleLeft is not { } left) return (0m, "candle charges unknown");
                 return (Math.Max(0m, (5 - left) * 3.5m),
                     left <= 0 ? "candle is out: +1 energy for 5 combats" : $"rekindles candle (+{5 - left} combats of +1 energy)");
             }

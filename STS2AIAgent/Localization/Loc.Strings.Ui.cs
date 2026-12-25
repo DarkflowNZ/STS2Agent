@@ -174,7 +174,24 @@ internal static partial class Loc
         map["队友快速判断状态不可用，请检查连接。"] =
             "Teammate fast-judgment status unavailable; check the connection.";
 
-        // Settings page: the Jev execution-model section.
+        // Settings page: the RL model (SpireNet) section.
+        map["RL 模型"] = "RL model";
+        map["RL 模型 (SpireNet)"] = "RL model (SpireNet)";
+        map["启用 SpireNet RL 模型"] = "Enable SpireNet RL model";
+        map["侧车地址"] = "Sidecar URL";
+        map["适配器 DLL 路径"] = "Adapter DLL path";
+        map["采样温度（0-2）"] = "Temperature (0-2)";
+        map["测试 RL 侧车连接"] = "Test RL sidecar";
+        map["使用 RL 模型出牌（LLM 负责规划与兜底）"] = "Use RL model to play (LLM plans & falls back)";
+        map["未启用 RL 模型，请先在「设置 → RL 模型」配置。"] =
+            "RL model is not enabled. Configure it under “Settings → RL model”.";
+        map["RL 模型连续失败，{0} 前由 LLM 接手。"] =
+            "RL model kept failing; the LLM takes over until {0}.";
+        map["RL 模型：SpireNet（{0}）"] = "RL model: SpireNet ({0})";
+        map["开启后，由本地 SpireNet RL 模型逐步选择动作，LLM 负责规划与兜底。\n侧车地址、适配器 DLL、采样温度和置信度阈值在「设置 → RL 模型」配置；置信度低于阈值时由 LLM 接手。"] =
+            "With it on, the local SpireNet RL model picks each action while the LLM plans and falls back.\nConfigure the sidecar URL, adapter DLL, temperature and confidence threshold under “Settings → RL model”; below the threshold the LLM takes over.";
+        map["启用后，在游玩页勾选「使用 RL 模型出牌」即可由本地 SpireNet 强化学习模型逐步决策，LLM 负责规划与低置信度兜底。\n侧车地址仅允许本机 http:// 回环地址（默认 http://127.0.0.1:8787）。适配器 DLL 需指向本地构建的 SpireHost.LiveAdapter.dll。\n采样温度 0 表示贪心选择，数值越高越随机（范围 0-2）。置信度低于阈值时自动交由 LLM 接手。\n本地推理不计入 LLM 请求上限；连续失败 3 次会暂停 RL 侧车一段时间，期间由 LLM 接手。"] =
+            "When enabled, tick “Use RL model to play” on the Play page to let the local SpireNet RL model pick actions while the LLM handles planning and low-confidence fallback.\nThe sidecar URL must be a local http:// loopback address (default http://127.0.0.1:8787). Point the adapter DLL path to your local SpireHost.LiveAdapter.dll.\nTemperature 0 is greedy; higher values add randomness (range 0-2). Decisions below the confidence threshold fall back to the LLM.\nLocal inference never counts against the LLM request limit; after 3 failures in a row the sidecar pauses for a while and the LLM takes over.";
         map["置信度阈值（0-1）"] = "Confidence threshold (0-1)";
         map["测试快速判断"] = "Test fast judgment";
         map["地址"] = "URL";

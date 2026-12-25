@@ -16,7 +16,7 @@ internal static partial class AncientRelicValues
         var relic = Key(relicId);
         if (ChangedSinceTable.Contains(relic)) return null;
         var stage = Math.Clamp(act, 1, 3);
-        if (character is { Length: > 0 } && Table.TryGetValue($"{character.ToLowerInvariant()}:{stage}:{relic}", out var own) && own.Runs >= MinimumCharacterRuns)
+        if (character is { Length: > 0 } && Table.TryGetValue($"{AdvisorIds.NormalizeCharacter(character)}:{stage}:{relic}", out var own) && own.Runs >= MinimumCharacterRuns)
         {
             return (own.Pp, own.Runs, true);
         }

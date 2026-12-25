@@ -81,9 +81,9 @@ skill 与 `state-invariants` 都只判断成员资格。
 2. 抽出统一的枚举方法，两个表面都改为读它。
 3. 在同一台机器上重放第 1 步，逐屏比对——集合必须一致；顺序变化要显式确认没有客户端依赖。
 4. `ActionSurface.*` 两条契约随之改写成「两个表面出自同一个来源」，而不是「两份实现保持一致」。
-5. `AGENTS.md` 与 `.trellis/spec/mod/game-actions.md` 的「新增动作」步骤从两处改成一处。
+5. `AGENTS.md` 的「新增动作」步骤从两处改成一处。
 
 ## 相关
 
 - 体量棘轮：`STS2AIAgent.Tests/SourceShapeContractTests.cs`（两个文件占了本 mod C# 代码的 49%）
-- 架构债记录：`.trellis/spec/mod/architecture.md` 的「Code shape and its known debts」一节
+- 架构债记录：`AGENTS.md` 的「Code shape and its known debts」一节

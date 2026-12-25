@@ -247,7 +247,7 @@ internal sealed class AutoPlayRecovery
                 // Keep the exception type in the message: a bare ex.Message loses the difference
                 // between a timeout, a refused connection and a serialization bug, and the turn
                 // receipt is the only place the failure is ever shown.
-                catch (Exception ex) { result = new AgentTurnResult { Error = ex.GetType().Name + ": " + ex.Message, FailureKind = FailureKinds.Of(ex) }; }
+                catch (Exception ex) { result = new AgentTurnResult { Error = ex.GetType().Name + ": " + DiagnosticExport.Redact(ex.Message), FailureKind = FailureKinds.Of(ex) }; }
                 budgetReason = Commit(result, cancellationToken.IsCancellationRequested);
             }
             finally

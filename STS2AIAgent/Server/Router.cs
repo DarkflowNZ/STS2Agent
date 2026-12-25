@@ -162,6 +162,11 @@ internal static class Router
                 {
                     throw new ApiException(403, "local_only", "Session control is only available on loopback.");
                 }
+                if (InstanceRole.IsCompanion && !CompanionConnection.IsAuthorized(
+                    Environment.GetEnvironmentVariable(CompanionConnection.TokenEnvironment), request.GetHeader(CompanionConnection.TokenHeader)))
+                {
+                    throw new ApiException(403, "companion_session_required", "This endpoint requires the active local companion session.");
+                }
 
                 if (request.ContentLength64 < 0 || request.ContentLength64 > 16000)
                 {
@@ -791,7 +796,13 @@ internal static class Router
 
     private static async Task<T?> ReadJsonBodyAsync<T>(HttpRequestData request, CancellationToken cancellationToken)
     {
-        try { return await JsonHelper.DeserializeAsync<T>(request.InputStream, cancellationToken); }
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        readCts.CancelAfter(TimeSpan.FromSeconds(15));
+        try { return await JsonHelper.DeserializeAsync<T>(request.InputStream, readCts.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new ApiException(408, "request_timeout", "Request body timed out.");
+        }
         catch (System.Text.Json.JsonException) { throw new ApiException(400, "invalid_request", "Body must be valid JSON."); }
     }
 
@@ -824,7 +835,12 @@ internal static class Router
         response.StatusCode = 200;
         response.ContentType = "text/event-stream";
         response.ContentEncoding = Encoding.UTF8;
-        response.EnableStreaming();
+        if (!response.TryEnableStreaming())
+        {
+            subscription.Dispose();
+            await WriteErrorAsync(response, 503, "server_busy", "Event stream capacity reached.", retryable: true);
+            return 503;
+        }
         response.SetHeader("Cache-Control", "no-cache");
         response.SetHeader("Connection", "keep-alive");
         response.SetHeader("X-Accel-Buffering", "no");

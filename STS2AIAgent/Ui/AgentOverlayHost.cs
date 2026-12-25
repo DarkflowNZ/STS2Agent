@@ -505,10 +505,20 @@ internal sealed partial class AgentOverlayHost
     public static void ShowLocalCoopContinue()
     {
         var overlay = _instance;
-        if (overlay?._panel == null) return;
-        overlay._panel.Visible = true;
-        overlay.ShowTab(OverlayTabCatalog.Play);
-        _ = overlay.ChangePlayModeAsync(1);
+        if (overlay == null) return;
+        void Show()
+        {
+            if (overlay._panel == null || !GodotObject.IsInstanceValid(overlay._panel)) return;
+            overlay._panel.Visible = true;
+            overlay.ShowTab(OverlayTabCatalog.Play);
+            FireAndForget(overlay.ChangePlayModeAsync(1), "show local co-op continue");
+        }
+        if (!GameThread.IsCurrentThread)
+        {
+            overlay.PostToGameThread(Show);
+            return;
+        }
+        Show();
     }
 
     /// <summary>
@@ -525,7 +535,7 @@ internal sealed partial class AgentOverlayHost
         }
     }
 
-    private void PostToGameThread(Action action)
+    private bool PostToGameThread(Action action, Action? onUnavailable = null)
     {
         try
         {
@@ -541,14 +551,21 @@ internal sealed partial class AgentOverlayHost
                 }
             });
             _ = task.ContinueWith(
-                t => { if (t.Exception != null) WarnOnce("overlay game-thread post failed", t.Exception.GetBaseException()); },
+                t =>
+                {
+                    onUnavailable?.Invoke();
+                    if (t.Exception != null) WarnOnce("overlay game-thread post failed", t.Exception.GetBaseException());
+                },
                 CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted,
+                TaskContinuationOptions.NotOnRanToCompletion,
                 TaskScheduler.Default);
+            return true;
         }
         catch (InvalidOperationException)
         {
             // Game loop is shutting down or not initialized yet.
+            onUnavailable?.Invoke();
+            return false;
         }
     }
 
@@ -581,7 +598,7 @@ internal sealed partial class AgentOverlayHost
             return;
         }
 
-        PostToGameThread(Run);
+        PostToGameThread(Run, () => Interlocked.Exchange(ref _refreshScheduled, 0));
     }
 
     private void OnProcessFrame()

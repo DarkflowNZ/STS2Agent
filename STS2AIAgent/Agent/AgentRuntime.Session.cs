@@ -210,7 +210,7 @@ internal sealed partial class AgentRuntime
             var state = GameStateService.BuildStatePayload();
             ObserveSessionStateSnapshot(state.run_id, state.screen, state.session.phase, state.in_combat);
             return true;
-        }, token);
+        }, TimeSpan.FromSeconds(5), token);
     }
 
     private void ObserveSessionState(string json)

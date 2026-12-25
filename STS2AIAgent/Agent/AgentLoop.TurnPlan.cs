@@ -75,6 +75,7 @@ internal sealed partial class AgentLoop
                 return Receipt(TurnPlanStopReasons.IllegalAction);
 
             var expectedSelfDamage = TurnPlanPolicy.ExpectedSelfHpLoss(baselineRoot, plan.First);
+            string? previousStepStateJson = null;
             foreach (var step in plan.Then)
             {
                 token.ThrowIfCancellationRequested();
@@ -101,6 +102,15 @@ internal sealed partial class AgentLoop
                 {
                     stop = diverged;
                     break;
+                }
+                if (previousStepStateJson != null)
+                {
+                    using var prevDoc = TryParseCompactFrame(previousStepStateJson);
+                    if (prevDoc != null && TurnPlanPolicy.Diverged(prevDoc.RootElement, currentDoc.RootElement, expectedSelfDamage) == TurnPlanStopReasons.TookDamage)
+                    {
+                        stop = TurnPlanStopReasons.TookDamage;
+                        break;
+                    }
                 }
 
                 if (!ready.Actionable)
@@ -161,6 +171,7 @@ internal sealed partial class AgentLoop
                 lastUnsettled = outcome.Unsettled;
                 steps.Add(new PlanStepReceipt(lastAction!, step.Reason, outcome.Fingerprint));
                 expectedSelfDamage += TurnPlanPolicy.ExpectedSelfHpLoss(baselineRoot, step);
+                previousStepStateJson = current;
                 if (outcome.Unsettled)
                 {
                     stop = TurnPlanStopReasons.Unsettled;

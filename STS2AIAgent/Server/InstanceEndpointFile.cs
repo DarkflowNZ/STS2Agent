@@ -10,15 +10,19 @@ internal static class InstanceEndpointFile
     public static void Publish(int port)
     {
         var path = PathForProcess;
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new
+            File.WriteAllText(tmp, JsonSerializer.Serialize(new
             {
                 process_id = Environment.ProcessId, instance_role = InstanceRole.Current, api_port = port
             }));
-            File.Move(path + ".tmp", path, overwrite: true);
+            File.Move(tmp, path, overwrite: true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
     }
 
     public static void Delete()

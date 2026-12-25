@@ -235,6 +235,15 @@ internal static class TestRunner
         yield return ("Sweep.JevOptionAvailability", () => { SevereBugSweepTests.JevSkipsOptionsTheExecutorWouldReject(); return Task.CompletedTask; });
         yield return ("ProjectMap.EverySourceMapped", () => { ProjectMapFreshnessTests.EverySourceFileIsMapped(); return Task.CompletedTask; });
         yield return ("ProjectMap.NoDanglingPaths", () => { ProjectMapFreshnessTests.EveryMappedPathExists(); return Task.CompletedTask; });
+        yield return ("SpireNet.RejectsNonLoopback", () => { SpireNetSidecarDeciderTests.RejectsNonLoopbackAddress(); return Task.CompletedTask; });
+        yield return ("SpireNet.MapsActionAndDanger", SpireNetSidecarDeciderTests.MapsActionConfidenceDangerAndZeroBudgetSpend);
+        yield return ("SpireNet.FailsClosedWithoutFrame", SpireNetSidecarDeciderTests.FailsClosedWithoutFrameProvider);
+        yield return ("SpireNet.FailsClosedOnIndexMismatch", SpireNetSidecarDeciderTests.FailsClosedOnActionCountOrIndexMismatch);
+        yield return ("SpireNet.BreakerOpensAndRecovers", SpireNetSidecarDeciderTests.CircuitBreakerOpensAfterThreeFailuresAndRecovers);
+        yield return ("SpireNet.CancellationReceipt", SpireNetSidecarDeciderTests.CancellationPropagatesWithZeroRequestReceipt);
+        yield return ("SpireNet.SettingsCloneAndLoopback", () => { SpireNetSidecarDeciderTests.SpireNetSettingsCloneAndValidateLoopback(); return Task.CompletedTask; });
+        yield return ("SpireNet.FrameCaptureFailsClosed", () => { SpireNetSidecarDeciderTests.SpireFrameCaptureFailsClosedWithoutAdapter(); return Task.CompletedTask; });
+        yield return ("SpireNet.TemperatureInput", () => { SpireNetSidecarDeciderTests.TemperatureInputParsingAndFormatting(); return Task.CompletedTask; });
         yield return ("AgentTurn.GameThreadPostsCarryToken", () => { AgentTurnGameThreadPostTests.EveryAgentBridgePostCarriesTheToken(); return Task.CompletedTask; });
         yield return ("Recovery.SuccessResets", AutoPlayRecoveryTests.SuccessfulActionResetsFailures);
         yield return ("Recovery.CancelBackoff", AutoPlayRecoveryTests.CancelDuringBackoffPreventsNextTurn);
@@ -1248,5 +1257,15 @@ internal static class TestRunner
         yield return ("Advisor.StatsVersionPatchMatching", () => Task.Run(AdvisorTests.StatsVersion_MatchesPlayedPatchAndRejectsNewerVersions));
         yield return ("Advisor.SettingsDefaultsAndClone", () => Task.Run(AdvisorTests.Settings_DefaultsOnAndSurvivesClone));
         yield return ("Advisor.NoCyrillicText", () => Task.Run(AdvisorTests.AdvisorSources_HaveNoCyrillicText));
+        yield return ("Advisor.EventIndexAndOfflineAncient", () => Task.Run(AdvisorTests.EventAdvisor_PreservesOriginalOptionIndexAndWorksOffline));
+        yield return ("Advisor.RoutePlannerAllStarts", () => Task.Run(AdvisorTests.RoutePlanner_KeepsMoreThanThreeStartsAndCachesPath));
+        yield return ("Advisor.CampfireUnknownKindle", () => Task.Run(AdvisorTests.CampfireAdvisor_UnknownKindleScoresZero));
+        yield return ("Advisor.CachePathSanitized", () => Task.Run(AdvisorTests.AdvisorHost_CachePathSanitizesTraversal));
+        yield return ("SpireNet.NullMetricsAndIoFailClosed", SpireNetSidecarDeciderTests.SidecarNullMetricsAndIoExceptionFailClosed);
+        yield return ("AuditHardening.BudgetResetCounts", () => Task.Run(AuditHardeningTests.BudgetGuardResetCountsPreservesLimits));
+        yield return ("AuditHardening.TextToolCallSurrogateAndLinear", () => Task.Run(AuditHardeningTests.TextToolCallParserHandlesLoneSurrogateAndRepeatedUnclosedTags));
+        yield return ("AuditHardening.ExchangeLogPrefixedDiffAndCap", () => Task.Run(AuditHardeningTests.ExchangeLogDiffsPrefixedUserStateAndCapsSystemPrompts));
+        yield return ("AuditHardening.OpenAiHeaderRedaction", AuditHardeningTests.OpenAiHeaderFormatExceptionDoesNotLeakApiKey);
+        yield return ("AuditHardening.RouterCompanionAuth", () => Task.Run(AuditHardeningTests.RouterSessionControlRequiresCompanionAuth));
     }
 }

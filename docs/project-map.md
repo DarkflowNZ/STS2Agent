@@ -13,8 +13,8 @@
 >
 > Snapshot: 2026-12-11, `dev` on v0.20.0 (game v0.111.1 stable + v0.115.0 public beta). Deeper references: [api.md](api.md) (HTTP contract),
 > [ADR 0001](adr/0001-single-action-surface.md) (one action surface),
-> [ADR 0002](adr/0002-two-mcp-surfaces.md) (two MCP surfaces), `.trellis/spec/` (coding specs),
-> `AGENTS.md` (build/test/release commands; local, gitignored), `.trellis/spec/index.md`.
+> [ADR 0002](adr/0002-two-mcp-surfaces.md) (two MCP surfaces),
+> `AGENTS.md` (architecture rules, build/test/release commands, and code-shape table).
 
 ## 1. The system in one screen
 
@@ -104,7 +104,7 @@ one action runs at a time.
 - `STS2AIAgent/ModEntry.cs` — `[ModInitializer]`. Order: LocSource → GameThread → GameEventService → HttpServer → AgentRuntime → `ReflectedGameMembers.ProbeAtStartup` → overlay (skipped on the companion or headless). Shutdown runs on ProcessExit/DomainUnload.
 - `STS2AIAgent/Ui/AgentOverlayHost.cs` — overlay chrome and lifecycle: CanvasLayer install and retry until `NGame.Instance`, header, hotkey poll (ignored while a text box has focus), the 800 ms `OnProcessFrame` tick, `ToggleVisible`, `RebuildInPlace` (keeps tab, visibility, position and message drafts), `WarnOnce`.
 - `STS2AIAgent/Ui/AgentOverlayHost.SettingsSave.cs` — committing the settings form: save, add/remove endpoint and model, the dirty flag, the settings notice line.
-- `STS2AIAgent/Ui/AgentOverlayHost.JevSettings.cs` — the settings page's fast-judgment section: provider picker with logos, address, format, key remembered per provider, model with the preset's alternatives, get-key/docs links, threshold, timeout and the connection test.
+- `STS2AIAgent/Ui/AgentOverlayHost.JevSettings.cs` — the settings page's RL Model (SpireNet) section: enable toggle, local loopback sidecar URL, live frame adapter DLL path, sampling temperature, LLM-fallback confidence threshold, and sidecar health test.
 - `STS2AIAgent/Ui/AgentOverlayHost.FormHelpers.cs` — shared form helpers (`Labeled`, combo selection, `FillModelCombo`, `MatchById`) and the editor records.
 - `STS2AIAgent/Ui/OverlayPlacement.cs` — window size for the viewport, title-bar drag, on-screen clamp, edge tab, saved position.
 - `STS2AIAgent/Ui/OverlayOverflowSentinel.cs` — logs `[STS2AIAgent.Wide]` when a visible control asks for more width than the panel.
@@ -112,7 +112,7 @@ one action runs at a time.
 - `STS2AIAgent/Ui/RichLog.cs` — rich-text log fed a list of BBCode entries: untouched when unchanged, appended when grown, redrawn otherwise; follows the newest entry only when the reader is already at that edge.
 - `STS2AIAgent/Ui/RichLogDiff.cs` — Godot-free None/Append/Replace decision behind `RichLog`.
 - `STS2AIAgent/Ui/BbText.cs` — Godot-free BBCode escaping (`[lb]`/`[rb]`) and colour spans.
-- `STS2AIAgent/Ui/SettingsInput.cs` — Godot-free, locale-independent parsing of the Jev threshold and optional minimum decision interval.
+- `STS2AIAgent/Ui/SettingsInput.cs` — Godot-free, locale-independent parsing of the confidence threshold, RL sampling temperature, optional positive integers, and optional minimum decision interval.
 - `STS2AIAgent/Ui/AgentOverlayHost.Tabs.cs` — `_pages`, `BuildPages`, `ShowTab` (flushes dirty settings when leaving Settings), tab row.
 - `STS2AIAgent/Ui/AgentOverlayHost.Pages.cs` — Play and co-op page bodies plus the `RefreshDynamic` pass, split into guarded sections (`RefreshHeader`, `RefreshSoloSection`, `RefreshCoopSection`, `RefreshSettingsLive`, `RefreshConnectSection`, then mode controls and the Jev reading).
 - `STS2AIAgent/Ui/AgentOverlayHost.Session.cs` — the session card both play modes show: session and run spend, the decision log (`RefreshDecisionPage`), and the counter reset and diagnostics buttons with their confirmation line.
@@ -197,7 +197,7 @@ one action runs at a time.
 - `STS2AIAgent/Agent/AgentRuntime.Status.cs` — status line: `SetStatus`, `SetPlayPhase` (phase plus elapsed seconds), `SetRequestingModelStatus` (also drops the previous request's streamed reasoning).
 - `STS2AIAgent/Agent/AgentRuntime.PlayInstructions.cs` — messages sent during solo auto-play become bounded, one-shot, run-scoped guidance for the next decision.
 - `STS2AIAgent/Agent/LiveThoughtBuffer.cs` — the reasoning a model is still producing, streamed so the conversation can show it before the turn completes. Display-only (never persisted, never replayed); the player's "show reasoning" switch gates storage, and `Reset` is what stops a completed turn from drawing a second thought bubble.
-- `STS2AIAgent/Agent/AgentRuntime.Jev.cs` — `StrategyStore`, `StrategyPlanner` wiring, `BuildJevDecider` (re-resolved from live settings every turn), `TestJevConnectionAsync`.
+- `STS2AIAgent/Agent/AgentRuntime.Jev.cs` — `StrategyStore`, `StrategyPlanner` wiring, `BuildJevDecider` / `BuildSpireNetDecider` (re-resolved from live settings every turn), `TestSpireNetConnectionAsync`.
 - `STS2AIAgent/Agent/AgentRuntime.Team.cs` — AI teammate chat and status (`SendTeamMessageAsync`, `ReplyToTeammateAsync`, live status throttle).
 - `STS2AIAgent/Agent/AgentRuntime.ModelTest.cs` — `TestModelAsync`, `ModelTestFor`, `IsModelVerified` (fingerprint match); compiled directly in the offline runtime harness.
 - `STS2AIAgent/Agent/AgentRuntime.CompanionSettings.cs` — authenticated play/Jev settings pause/apply/resume and companion start/pause control; compiled directly in the offline runtime harness. Explicit pause intent wins over settings auto-resume.
@@ -245,6 +245,8 @@ one action runs at a time.
 ### Files — dual-layer (Jev) and per-run persistence
 - `STS2AIAgent/Agent/IActionDecider.cs` — the execution-decider seam.
 - `STS2AIAgent/Agent/JevExecutionDecider.cs` — asks the Jev fast model to pick one enumerated option, forwards a bounded planner goal plus strategy scope and aligns option hints to live criterion IDs; low confidence or failure falls back to the LLM.
+- `STS2AIAgent/Agent/SpireNetSidecarDecider.cs` — Option A loopback (`127.0.0.1`) HTTP `IActionDecider` calling `spirenet_sidecar.py` (`POST /decide` binary `application/octet-stream`), with circuit breaker, `RequestsSpent = 0`, `pwin`-derived danger score, and fail-closed LLM fallback.
+- `STS2AIAgent/Agent/SpireFrameCapture.cs` — optional dynamic-load seam (`ISpireFrameProvider` + `TryBindAdapter`) binding a local dev `SpireHost.LiveAdapter.dll` on `GameThread` so `STS2AIAgent` never duplicates `SpireHost.Obs` or bundles `SpireHost.*` into the release mod.
 - `STS2AIAgent/Agent/JevOptionEnumerator.cs` — turns the current `/state` into concrete Jev options (action + params), reads frame scope and re-keys type-level planner hints onto concrete option IDs. **Its index paths must match `ActIndexValidator.OptionPaths` and the handlers.** Reward cards expand into one option per card plus an explicit skip.
 - `STS2AIAgent/Agent/ExecutionDecision.cs` — Jev decision record (choice, confidence, probabilities, danger score, latency).
 - `STS2AIAgent/Agent/StrategyPlanner.cs` — background LLM strategy refresh (context switch, low-confidence streak, every N moves); requests a short macro goal and option-kind hints, and records the source screen/round. Budget-reserved, cancelable, version-guarded.

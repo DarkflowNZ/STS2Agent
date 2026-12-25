@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import time
 from urllib import request
@@ -12,7 +13,8 @@ from urllib import request
 
 def _modified(path: Path) -> float:
     try:
-        return path.stat().st_mtime
+        st = path.lstat()
+        return st.st_mtime if stat.S_ISREG(st.st_mode) else 0
     except OSError:
         return 0
 
@@ -59,7 +61,10 @@ def discover_base_url() -> str:
         if time.monotonic() >= deadline:
             raise ValueError("Instance discovery timed out. Set STS2_API_BASE_URL explicitly.")
         try:
-            if path.stat().st_size > 4096:
+            st = path.lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 4096:
+                continue
+            if hasattr(os, "getuid") and st.st_uid != os.getuid():
                 continue
             hint = json.loads(path.read_text(encoding="utf-8"))
             pid, port, role = hint["process_id"], hint["api_port"], hint["instance_role"]

@@ -71,9 +71,7 @@ internal static class ProviderCapabilityTests
 
     public static void CapabilitySurvivesTheSettingsFile()
     {
-        // A repo-relative store, so this test still runs where the sandbox denies the system temp
-        // directory: it is about serialization, not about the file system's permission model.
-        var directory = Path.Combine(AppContext.BaseDirectory, "capability-store-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(Path.GetTempPath(), "sts2-capability-store-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(directory, "settings.json");
         try
         {

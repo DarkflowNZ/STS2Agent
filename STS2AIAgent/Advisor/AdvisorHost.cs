@@ -37,7 +37,14 @@ internal static class AdvisorHost
         set => Volatile.Write(ref _current, value ?? new DefaultAdvisorHost());
     }
 
-    public static string CachePath(string fileName) => Path.Combine(Current.CacheDirectory, fileName);
+    public static string CachePath(string fileName)
+    {
+        var raw = (fileName ?? string.Empty).Replace('\\', '_').Replace('/', '_').Replace("..", "_");
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(raw.Select(ch => Array.IndexOf(invalid, ch) >= 0 ? '_' : ch).ToArray()).Trim();
+        if (cleaned.Length == 0) cleaned = "cache.json";
+        return Path.Combine(Current.CacheDirectory, cleaned);
+    }
 
     public static void ThrowIfOffline()
     {

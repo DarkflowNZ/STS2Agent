@@ -165,7 +165,7 @@ internal sealed partial class AgentOverlayHost
         _playToggle = UiFactory.Button(Loc.T("开始自动游玩"), TogglePlay, UiFactory.ButtonKind.Primary);
         _interceptButton = UiFactory.Button(Loc.T("拦截本次出牌并暂停"), () => AgentRuntime.Instance.InterceptAndPause(), UiFactory.ButtonKind.Danger);
         _interceptButton.Visible = false;
-        _stepButton = UiFactory.Button(Loc.T("单步"), () => _ = AgentRuntime.Instance.StepOnceAsync(CancellationToken.None));
+        _stepButton = UiFactory.Button(Loc.T("单步"), () => FireAndForget(AgentRuntime.Instance.StepOnceAsync(CancellationToken.None), "step once"));
         _soloResetButton = UiFactory.Button(Loc.T(SessionBudgetLimits.ResetStatsActionLabel), ResetSessionStatsFromUi);
         _soloResetButton.Visible = false;
         // A horizontal row cannot hold "暂停" and "单步" inside a 440px panel: the primary
@@ -192,7 +192,7 @@ internal sealed partial class AgentOverlayHost
         // ("双层决策" meant nothing to a new player), and shown only once fast judgment is configured or
         // while it is still on (see the mode section of RefreshDynamic).
         _dualLayerSoloCheck = UiFactory.Check(
-            Loc.T("用快速判断出牌（LLM 只做规划）"),
+            Loc.T("使用 RL 模型出牌（LLM 负责规划与兜底）"),
             AgentRuntime.Instance.Settings.DualLayerSoloEnabled);
         _dualLayerSoloCheck.Toggled += on =>
         {
@@ -228,7 +228,7 @@ internal sealed partial class AgentOverlayHost
     private Control BuildJevPanel()
     {
         var column = UiFactory.Column();
-        _jevStatus = UiFactory.Wrapped(Loc.T("未配置快速判断，请先在「设置」填写。"), UiFactory.FontCaption);
+        _jevStatus = UiFactory.Wrapped(Loc.T("未启用 RL 模型，请先在「设置 → RL 模型」配置。"), UiFactory.FontCaption);
         _jevLastChoice = UiFactory.Wrapped("-", UiFactory.FontBody, muted: false);
         _jevProbabilities = UiFactory.Wrapped("-", UiFactory.FontCaption);
         _jevDanger = UiFactory.Wrapped("-", UiFactory.FontCaption);
@@ -246,8 +246,8 @@ internal sealed partial class AgentOverlayHost
         column.AddChild(_jevFallbackRate);
         _jevPanel = HelpCard.Build(
             "play.jev",
-            Loc.T("快速判断"),
-            Loc.T("开启后，由快速判断模型（Jev）逐步选择动作，LLM 只负责战略规划。\n地址和 Key 在「设置 → 快速判断」填写；置信度低于阈值时由 LLM 接手。"),
+            Loc.T("RL 模型"),
+            Loc.T("开启后，由本地 SpireNet RL 模型逐步选择动作，LLM 负责规划与兜底。\n侧车地址、适配器 DLL、采样温度和置信度阈值在「设置 → RL 模型」配置；置信度低于阈值时由 LLM 接手。"),
             column);
         return _jevPanel;
     }
@@ -330,10 +330,10 @@ internal sealed partial class AgentOverlayHost
         // Actions first. Invite is the tab's main action -- the one a player comes to this page to
         // press -- and the control row that used to be a card of its own now sits under it, because
         // "pause the teammate" is the same job as "start the teammate" and was a scroll away from it.
-        _dualLaunchButton = UiFactory.Button(Loc.T("邀请 AI 队友"), () => _ = LaunchDualAsync(), UiFactory.ButtonKind.Primary);
-        _dualContinueButton = UiFactory.Button(Loc.T("继续联机存档"), () => _ = ContinueDualAsync());
-        _teamPause = UiFactory.Button(Loc.T("暂停队友"), () => _ = AgentRuntime.Instance.ControlTeammateAsync(false, CancellationToken.None));
-        _teamResume = UiFactory.Button(Loc.T("继续游玩"), () => _ = AgentRuntime.Instance.ControlTeammateAsync(true, CancellationToken.None));
+        _dualLaunchButton = UiFactory.Button(Loc.T("邀请 AI 队友"), () => FireAndForget(LaunchDualAsync(), "launch dual"), UiFactory.ButtonKind.Primary);
+        _dualContinueButton = UiFactory.Button(Loc.T("继续联机存档"), () => FireAndForget(ContinueDualAsync(), "continue dual"));
+        _teamPause = UiFactory.Button(Loc.T("暂停队友"), () => FireAndForget(AgentRuntime.Instance.ControlTeammateAsync(false, CancellationToken.None), "pause teammate"));
+        _teamResume = UiFactory.Button(Loc.T("继续游玩"), () => FireAndForget(AgentRuntime.Instance.ControlTeammateAsync(true, CancellationToken.None), "resume teammate"));
         _teamControlStatus = UiFactory.Wrapped(AgentRuntime.Instance.TeamControlStatus, UiFactory.FontCaption, muted: true);
         _teamControlRow = UiFactory.Row(_teamPause, _teamResume);
         _externalAgentInfo = UiFactory.Wrapped("", UiFactory.FontCaption, muted: false);
@@ -363,7 +363,7 @@ internal sealed partial class AgentOverlayHost
         // loop (it has no overlay), so this switch is the host-side control for it. It sits with the
         // teammate's controls; it used to come after the chat, the one card a player has to scroll to.
         _dualLayerCoopCheck = UiFactory.Check(
-            Loc.T("用快速判断出牌（LLM 只做规划）"),
+            Loc.T("使用 RL 模型出牌（LLM 负责规划与兜底）"),
             AgentRuntime.Instance.Settings.DualLayerCoopEnabled);
         _dualLayerCoopCheck.Toggled += on => _ = SetCoopDualLayerAsync(on);
         page.AddChild(_dualLayerCoopCheck);
@@ -392,7 +392,7 @@ internal sealed partial class AgentOverlayHost
         // pushing the co-op page past its 440-pixel panel after the labels were fixed. Set after the
         // placeholder, because the editor recomputes its minimum when the text it holds changes.
         _teamInput.CustomMinimumSize = new Vector2(UiFactory.MinReflowWidth, 56);
-        _teamSend = UiFactory.Button(Loc.T("发送"), () => _ = SendTeamMessageAsync(), UiFactory.ButtonKind.Primary);
+        _teamSend = UiFactory.Button(Loc.T("发送"), () => FireAndForget(SendTeamMessageAsync(), "send team message"), UiFactory.ButtonKind.Primary);
         _teamStatus = UiFactory.Wrapped(AgentRuntime.Instance.TeamStatus, UiFactory.FontCaption);
         _teamQuickButtons.Clear();
         _teamQuickTargetEnemyIndex = 0;
@@ -401,12 +401,12 @@ internal sealed partial class AgentOverlayHost
         for (var i = 0; i < _teamQuickCommands.Count; i += 2)
         {
             var leftSlot = i;
-            var leftButton = UiFactory.Button(_teamQuickCommands[leftSlot].Label, () => _ = SendQuickTeamCommandAtSlotAsync(leftSlot), UiFactory.ButtonKind.Ghost);
+            var leftButton = UiFactory.Button(_teamQuickCommands[leftSlot].Label, () => FireAndForget(SendQuickTeamCommandAtSlotAsync(leftSlot), "send quick command"), UiFactory.ButtonKind.Ghost);
             _teamQuickButtons.Add(leftButton);
             if (i + 1 < _teamQuickCommands.Count)
             {
                 var rightSlot = i + 1;
-                var rightButton = UiFactory.Button(_teamQuickCommands[rightSlot].Label, () => _ = SendQuickTeamCommandAtSlotAsync(rightSlot), UiFactory.ButtonKind.Ghost);
+                var rightButton = UiFactory.Button(_teamQuickCommands[rightSlot].Label, () => FireAndForget(SendQuickTeamCommandAtSlotAsync(rightSlot), "send quick command"), UiFactory.ButtonKind.Ghost);
                 _teamQuickButtons.Add(rightButton);
                 quickBox.AddChild(UiFactory.Row(leftButton, rightButton));
             }
@@ -539,11 +539,11 @@ internal sealed partial class AgentOverlayHost
             var mode = AgentRuntime.Instance.Settings;
             var coopMode = mode.OverlayPlayMode == "coop";
             if (_dualLayerSoloCheck != null) _dualLayerSoloCheck.SetPressedNoSignal(mode.DualLayerSoloEnabled);
-            // A player without fast judgment has nothing to switch on; one who turned it on keeps the
+            // A player without SpireNet RL or fast judgment has nothing to switch on; one who turned it on keeps the
             // switch to turn it off again.
-            var jevConfigured = mode.HasJevConfigured();
-            if (_dualLayerSoloCheck != null) _dualLayerSoloCheck.Visible = jevConfigured || mode.DualLayerSoloEnabled;
-            if (_dualLayerCoopCheck != null) _dualLayerCoopCheck.Visible = jevConfigured || mode.DualLayerCoopEnabled;
+            var fastDeciderConfigured = mode.HasSpireNetConfigured() || mode.HasJevConfigured();
+            if (_dualLayerSoloCheck != null) _dualLayerSoloCheck.Visible = fastDeciderConfigured || mode.DualLayerSoloEnabled;
+            if (_dualLayerCoopCheck != null) _dualLayerCoopCheck.Visible = fastDeciderConfigured || mode.DualLayerCoopEnabled;
             if (_nonCombatOnlyCheck != null) _nonCombatOnlyCheck.SetPressedNoSignal(mode.NonCombatOnlyEnabled);
             if (_dualLayerCoopCheck != null) _dualLayerCoopCheck.SetPressedNoSignal(mode.DualLayerCoopEnabled);
             RefreshModeControls(coopMode, coopMode ? mode.DualLayerCoopEnabled : mode.DualLayerSoloEnabled);

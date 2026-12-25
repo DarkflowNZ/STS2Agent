@@ -6,17 +6,90 @@ namespace STS2AIAgent.Advisor;
 
 // Adapted from STS2BuildAdvisor (MIT License).
 // All HTTP clients are English-only (lang=eng), disk-cached, Godot-free, and gated by IAdvisorHost.
+internal static class AdvisorIo
+{
+    internal const int MaxResponseBytes = 4 * 1024 * 1024;
+    internal const int MaxPickCoachUrlLength = 2_000;
+
+    internal static HttpClient CreateHttpClient(TimeSpan timeout) => new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+    })
+    {
+        Timeout = timeout,
+        MaxResponseContentBufferSize = MaxResponseBytes
+    };
+
+    internal static async Task<string> ReadBoundedStringAsync(HttpClient http, string url, CancellationToken token)
+    {
+        using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength is { } len && len > MaxResponseBytes)
+        {
+            throw new InvalidDataException($"Advisor response exceeded {MaxResponseBytes} bytes.");
+        }
+        await using var stream = await response.Content.ReadAsStreamAsync(token);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, token)) > 0)
+        {
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                throw new InvalidDataException($"Advisor response exceeded {MaxResponseBytes} bytes.");
+            }
+            buffer.Write(chunk, 0, read);
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    internal static async Task WriteCacheAtomicallyAsync(string disk, string content, CancellationToken token)
+    {
+        var dir = Path.GetDirectoryName(disk);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var tmp = disk + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(tmp, content, token);
+            File.Move(tmp, disk, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteFile(tmp);
+            throw;
+        }
+    }
+
+    internal static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+        }
+    }
+}
+
 internal static class StatsVersion
 {
     internal const int MinimumRuns = 20_000;
     internal const int OlderFallbacks = 1;
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private static readonly HttpClient Http = AdvisorIo.CreateHttpClient(TimeSpan.FromSeconds(20));
+    private static readonly object StateGate = new();
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static Task<string?>? _resolving;
     private static string? _resolvedForVersion;
+    private static string? _inUse;
 
-    internal static string? InUse { get; private set; }
+    internal static string? InUse
+    {
+        get => Volatile.Read(ref _inUse);
+        private set => Volatile.Write(ref _inUse, value);
+    }
 
     internal static (int Major, int Minor, int Patch)? Parse(string? version)
     {
@@ -69,12 +142,16 @@ internal static class StatsVersion
     {
         var gameVersion = AdvisorHost.Current.GameVersion;
         if (string.IsNullOrWhiteSpace(gameVersion)) return null;
-        if (!string.Equals(_resolvedForVersion, gameVersion, StringComparison.Ordinal))
+        Task<string?>? task;
+        lock (StateGate)
         {
-            _resolvedForVersion = gameVersion;
-            _resolving = ResolveCoreAsync(gameVersion);
+            if (!string.Equals(_resolvedForVersion, gameVersion, StringComparison.Ordinal))
+            {
+                _resolvedForVersion = gameVersion;
+                _resolving = ResolveCoreAsync(gameVersion);
+            }
+            task = _resolving;
         }
-        var task = _resolving;
         if (task is null) return null;
         var finished = await Task.WhenAny(task, Task.Delay(wait));
         return finished == task ? await task : InUse;
@@ -88,11 +165,18 @@ internal static class StatsVersion
             var disk = AdvisorHost.CachePath($"stats-version-{gameVersion}.txt");
             if (File.Exists(disk) && (!AdvisorHost.Current.OnlineStatsEnabled || DateTime.UtcNow - File.GetLastWriteTimeUtc(disk) < TimeSpan.FromHours(24)))
             {
-                var saved = (await File.ReadAllTextAsync(disk)).Trim();
-                return InUse = saved.Length == 0 ? null : saved;
+                try
+                {
+                    var saved = (await File.ReadAllTextAsync(disk)).Trim();
+                    return InUse = saved.Length == 0 ? null : saved;
+                }
+                catch
+                {
+                    AdvisorIo.TryDeleteFile(disk);
+                }
             }
             AdvisorHost.ThrowIfOffline();
-            var versionsJson = await Http.GetStringAsync("https://spire-codex.com/api/runs/versions");
+            var versionsJson = await AdvisorIo.ReadBoundedStringAsync(Http, "https://spire-codex.com/api/runs/versions", CancellationToken.None);
             var candidates = await Task.Run(() =>
             {
                 using var document = JsonDocument.Parse(versionsJson);
@@ -101,12 +185,11 @@ internal static class StatsVersion
             string? chosen = null;
             foreach (var candidate in candidates)
             {
-                var json = await Http.GetStringAsync($"https://spire-codex.com/api/runs/metrics/relics?bracket={Uri.EscapeDataString(Apply("a10", candidate))}");
+                var json = await AdvisorIo.ReadBoundedStringAsync(Http, $"https://spire-codex.com/api/runs/metrics/relics?bracket={Uri.EscapeDataString(Apply("a10", candidate))}", CancellationToken.None);
                 var usable = await Task.Run(() => { using var document = JsonDocument.Parse(json); return IsUsable(document.RootElement); });
                 if (usable) { chosen = candidate; break; }
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(disk)!);
-            await File.WriteAllTextAsync(disk, chosen ?? "");
+            await AdvisorIo.WriteCacheAtomicallyAsync(disk, chosen ?? "", CancellationToken.None);
             return InUse = chosen;
         }
         catch (Exception ex)
@@ -120,7 +203,7 @@ internal static class StatsVersion
 
 internal sealed class SpireCodexMetricsClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient Http = AdvisorIo.CreateHttpClient(TimeSpan.FromSeconds(30));
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, (DateTimeOffset Until, IReadOnlyDictionary<string, EntityMetric> Data)> Cache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -208,33 +291,44 @@ internal sealed class SpireCodexMetricsClient
             var disk = AdvisorHost.CachePath("metrics-" + cacheKey.Replace(':', '_').Replace('/', '_') + ".json");
             if (File.Exists(disk) && (!AdvisorHost.Current.OnlineStatsEnabled || DateTime.UtcNow - File.GetLastWriteTimeUtc(disk) < TimeSpan.FromMinutes(30)))
             {
-                var saved = await File.ReadAllTextAsync(disk, cancellationToken);
-                var fromDisk = await Task.Run(() => ParseJson(saved, entityType), cancellationToken);
-                if (fromDisk.Count > 0) { lock (Cache) Cache[cacheKey] = (DateTimeOffset.UtcNow.AddMinutes(30), fromDisk); return fromDisk; }
+                try
+                {
+                    var saved = await File.ReadAllTextAsync(disk, cancellationToken);
+                    var fromDisk = await Task.Run(() => ParseJson(saved, entityType), cancellationToken);
+                    if (fromDisk.Count > 0) { lock (Cache) Cache[cacheKey] = (DateTimeOffset.UtcNow.AddMinutes(30), fromDisk); return fromDisk; }
+                }
+                catch (JsonException)
+                {
+                    AdvisorIo.TryDeleteFile(disk);
+                }
             }
             try
             {
                 AdvisorHost.ThrowIfOffline();
                 var url = $"https://spire-codex.com/api/runs/metrics/{entityType}?bracket={Uri.EscapeDataString(bracket)}" +
                           (character is null ? "" : "&character=" + Uri.EscapeDataString(character));
-                using var response = await Http.GetAsync(url, cancellationToken);
-                response.EnsureSuccessStatusCode();
-                var json = await response.Content.ReadAsStringAsync(cancellationToken);
+                var json = await AdvisorIo.ReadBoundedStringAsync(Http, url, cancellationToken);
                 var data = await Task.Run(() => ParseJson(json, entityType), cancellationToken);
                 if (data.Count == 0) throw new InvalidDataException($"Spire Codex returned no {entityType} metrics.");
-                Directory.CreateDirectory(Path.GetDirectoryName(disk)!);
-                await File.WriteAllTextAsync(disk + ".tmp", json, cancellationToken);
-                File.Move(disk + ".tmp", disk, true);
+                await AdvisorIo.WriteCacheAtomicallyAsync(disk, json, cancellationToken);
                 lock (Cache) Cache[cacheKey] = (DateTimeOffset.UtcNow.AddMinutes(15), data);
                 return data;
             }
             catch when (!cancellationToken.IsCancellationRequested && File.Exists(disk))
             {
-                var staleJson = await File.ReadAllTextAsync(disk, cancellationToken);
-                var stale = await Task.Run(() => ParseJson(staleJson, entityType), cancellationToken);
-                if (stale.Count == 0) throw;
-                lock (Cache) Cache[cacheKey] = (DateTimeOffset.UtcNow.AddMinutes(10), stale);
-                return stale;
+                try
+                {
+                    var staleJson = await File.ReadAllTextAsync(disk, cancellationToken);
+                    var stale = await Task.Run(() => ParseJson(staleJson, entityType), cancellationToken);
+                    if (stale.Count == 0) throw new InvalidDataException("Stale metrics cache empty.");
+                    lock (Cache) Cache[cacheKey] = (DateTimeOffset.UtcNow.AddMinutes(10), stale);
+                    return stale;
+                }
+                catch (JsonException)
+                {
+                    AdvisorIo.TryDeleteFile(disk);
+                    throw;
+                }
             }
         }
         finally { gate.Release(); }
@@ -340,50 +434,63 @@ internal sealed class SpireCodexMetricsClient
 
 internal sealed class CardCatalogClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private sealed record CardCatalogEntry(IReadOnlyDictionary<string, CardDefinition> Data, DateTimeOffset Until);
+    private static readonly HttpClient Http = AdvisorIo.CreateHttpClient(TimeSpan.FromSeconds(20));
     private static readonly SemaphoreSlim Gate = new(1, 1);
-    private static IReadOnlyDictionary<string, CardDefinition>? _cache;
-    private static DateTimeOffset _until;
+    private static CardCatalogEntry? _entry;
     private static readonly TimeSpan DiskLifetime = TimeSpan.FromHours(24);
 
     public IReadOnlyDictionary<string, CardDefinition> TryGetImmediate() =>
-        _cache ?? new Dictionary<string, CardDefinition>(StringComparer.OrdinalIgnoreCase);
+        Volatile.Read(ref _entry)?.Data ?? new Dictionary<string, CardDefinition>(StringComparer.OrdinalIgnoreCase);
 
     public async Task<IReadOnlyDictionary<string, CardDefinition>> GetAsync(CancellationToken token = default)
     {
-        if (_cache is { Count: > 0 } && _until > DateTimeOffset.UtcNow) return _cache;
+        var snap = Volatile.Read(ref _entry);
+        if (snap is { Data.Count: > 0 } && snap.Until > DateTimeOffset.UtcNow) return snap.Data;
         await Gate.WaitAsync(token);
         try
         {
-            if (_cache is { Count: > 0 } && _until > DateTimeOffset.UtcNow) return _cache;
+            snap = Volatile.Read(ref _entry);
+            if (snap is { Data.Count: > 0 } && snap.Until > DateTimeOffset.UtcNow) return snap.Data;
             var disk = AdvisorHost.CachePath("cards-eng-v1.json");
             if (File.Exists(disk) && (!AdvisorHost.Current.OnlineStatsEnabled || DateTime.UtcNow - File.GetLastWriteTimeUtc(disk) < DiskLifetime))
             {
-                var saved = await File.ReadAllTextAsync(disk, token);
-                var data = await Task.Run(() => Parse(saved), token);
-                if (data.Count > 0) { _cache = data; _until = DateTimeOffset.UtcNow.Add(DiskLifetime); return data; }
+                try
+                {
+                    var saved = await File.ReadAllTextAsync(disk, token);
+                    var data = await Task.Run(() => Parse(saved), token);
+                    if (data.Count > 0) { Volatile.Write(ref _entry, new CardCatalogEntry(data, DateTimeOffset.UtcNow.Add(DiskLifetime))); return data; }
+                }
+                catch (JsonException)
+                {
+                    AdvisorIo.TryDeleteFile(disk);
+                }
             }
             try
             {
                 AdvisorHost.ThrowIfOffline();
-                var json = await Http.GetStringAsync("https://spire-codex.com/api/cards?lang=eng", token);
+                var json = await AdvisorIo.ReadBoundedStringAsync(Http, "https://spire-codex.com/api/cards?lang=eng", token);
                 var data = await Task.Run(() => Parse(json), token);
                 if (data.Count == 0) throw new InvalidDataException("Spire Codex returned an empty card catalog.");
-                Directory.CreateDirectory(Path.GetDirectoryName(disk)!);
-                await File.WriteAllTextAsync(disk + ".tmp", json, token);
-                File.Move(disk + ".tmp", disk, true);
-                _cache = data;
-                _until = DateTimeOffset.UtcNow.Add(DiskLifetime);
+                await AdvisorIo.WriteCacheAtomicallyAsync(disk, json, token);
+                Volatile.Write(ref _entry, new CardCatalogEntry(data, DateTimeOffset.UtcNow.Add(DiskLifetime)));
                 return data;
             }
             catch when (!token.IsCancellationRequested && File.Exists(disk))
             {
-                var saved = await File.ReadAllTextAsync(disk, token);
-                var data = await Task.Run(() => Parse(saved), token);
-                if (data.Count == 0) throw;
-                _cache = data;
-                _until = DateTimeOffset.UtcNow.AddHours(1);
-                return data;
+                try
+                {
+                    var saved = await File.ReadAllTextAsync(disk, token);
+                    var data = await Task.Run(() => Parse(saved), token);
+                    if (data.Count == 0) throw new InvalidDataException("Card catalog cache empty.");
+                    Volatile.Write(ref _entry, new CardCatalogEntry(data, DateTimeOffset.UtcNow.AddHours(1)));
+                    return data;
+                }
+                catch (JsonException)
+                {
+                    AdvisorIo.TryDeleteFile(disk);
+                    throw;
+                }
             }
         }
         finally { Gate.Release(); }
@@ -469,7 +576,7 @@ internal sealed class CardCatalogClient
 
 internal sealed class NameCatalogClient(string entity)
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
+    private static readonly HttpClient Http = AdvisorIo.CreateHttpClient(TimeSpan.FromSeconds(12));
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, string>> Caches = new(StringComparer.OrdinalIgnoreCase);
 
@@ -485,31 +592,52 @@ internal sealed class NameCatalogClient(string entity)
         {
             if (Caches.TryGetValue(entity, out cached) && cached.Count > 0) return cached;
             var disk = AdvisorHost.CachePath($"{entity}-eng-v1.json");
-            string json;
+            string? json = null;
+            var fromDisk = false;
             if (File.Exists(disk) && (!AdvisorHost.Current.OnlineStatsEnabled || DateTime.UtcNow - File.GetLastWriteTimeUtc(disk) < TimeSpan.FromHours(24)))
             {
-                json = await File.ReadAllTextAsync(disk, token);
+                try
+                {
+                    json = await File.ReadAllTextAsync(disk, token);
+                    fromDisk = true;
+                }
+                catch
+                {
+                    AdvisorIo.TryDeleteFile(disk);
+                }
             }
-            else
+            if (json == null)
             {
                 AdvisorHost.ThrowIfOffline();
-                json = await Http.GetStringAsync($"https://spire-codex.com/api/{entity}?lang=eng", token);
-                Directory.CreateDirectory(Path.GetDirectoryName(disk)!);
-                await File.WriteAllTextAsync(disk + ".tmp", json, token);
-                File.Move(disk + ".tmp", disk, true);
+                json = await AdvisorIo.ReadBoundedStringAsync(Http, $"https://spire-codex.com/api/{entity}?lang=eng", token);
             }
-            using var doc = JsonDocument.Parse(json);
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            Dictionary<string, string> map;
+            try
             {
-                foreach (var row in doc.RootElement.EnumerateArray())
+                using var doc = JsonDocument.Parse(json);
+                map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
                 {
-                    if (row.TryGetProperty("id", out var id) && row.TryGetProperty("name", out var name) &&
-                        id.GetString() is { } key && name.GetString() is { } value)
+                    foreach (var row in doc.RootElement.EnumerateArray())
                     {
-                        map[AdvisorIds.NormalizeId(key)] = value;
+                        if (row.ValueKind == JsonValueKind.Object
+                            && row.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                            && row.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
+                            && id.GetString() is { } key && name.GetString() is { } value)
+                        {
+                            map[AdvisorIds.NormalizeId(key)] = value;
+                        }
                     }
                 }
+            }
+            catch (JsonException)
+            {
+                if (fromDisk) AdvisorIo.TryDeleteFile(disk);
+                throw;
+            }
+            if (!fromDisk && map.Count > 0)
+            {
+                await AdvisorIo.WriteCacheAtomicallyAsync(disk, json, token);
             }
             Caches[entity] = map;
             return map;
@@ -525,7 +653,7 @@ internal sealed class NameCatalogClient(string entity)
 
 internal sealed class EventMetricsClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient Http = AdvisorIo.CreateHttpClient(TimeSpan.FromSeconds(15));
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static readonly Dictionary<string, (DateTimeOffset Until, IReadOnlyDictionary<string, EventOptionMetric> Data)> Cache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -563,17 +691,22 @@ internal sealed class EventMetricsClient
             var disk = AdvisorHost.CachePath($"events-{bracket.Replace(':', '_')}-v1.json");
             if (File.Exists(disk) && (!AdvisorHost.Current.OnlineStatsEnabled || DateTime.UtcNow - File.GetLastWriteTimeUtc(disk) < TimeSpan.FromHours(24)))
             {
-                var saved = await File.ReadAllTextAsync(disk, token);
-                var fromDisk = await Task.Run(() => EventAdvisor.Parse(saved), token);
-                if (fromDisk.Count > 0) { lock (Cache) Cache[bracket] = (DateTimeOffset.UtcNow.AddHours(1), fromDisk); return fromDisk; }
+                try
+                {
+                    var saved = await File.ReadAllTextAsync(disk, token);
+                    var fromDisk = await Task.Run(() => EventAdvisor.Parse(saved), token);
+                    if (fromDisk.Count > 0) { lock (Cache) Cache[bracket] = (DateTimeOffset.UtcNow.AddHours(1), fromDisk); return fromDisk; }
+                }
+                catch (JsonException)
+                {
+                    AdvisorIo.TryDeleteFile(disk);
+                }
             }
             AdvisorHost.ThrowIfOffline();
-            var json = await Http.GetStringAsync($"https://spire-codex.com/api/runs/metrics/events?bracket={Uri.EscapeDataString(bracket)}", token);
+            var json = await AdvisorIo.ReadBoundedStringAsync(Http, $"https://spire-codex.com/api/runs/metrics/events?bracket={Uri.EscapeDataString(bracket)}", token);
             var data = await Task.Run(() => EventAdvisor.Parse(json), token);
             if (data.Count == 0) throw new InvalidDataException("Spire Codex returned no event metrics.");
-            Directory.CreateDirectory(Path.GetDirectoryName(disk)!);
-            await File.WriteAllTextAsync(disk + ".tmp", json, token);
-            File.Move(disk + ".tmp", disk, true);
+            await AdvisorIo.WriteCacheAtomicallyAsync(disk, json, token);
             lock (Cache) Cache[bracket] = (DateTimeOffset.UtcNow.AddHours(1), data);
             return data;
         }
@@ -583,40 +716,63 @@ internal sealed class EventMetricsClient
 
 internal sealed class ArchetypeCatalogClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient Http = AdvisorIo.CreateHttpClient(TimeSpan.FromSeconds(15));
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static readonly ConcurrentDictionary<string, IReadOnlyList<ArchetypeCluster>> ParsedCache = new(StringComparer.OrdinalIgnoreCase);
     private static string? _json;
 
     public static IReadOnlyList<ArchetypeCluster> TryGetCached(string character)
     {
-        try { return _json is null ? [] : ArchetypeAdvisor.ParseCatalog(_json, character); }
-        catch { return []; }
+        var key = AdvisorIds.NormalizeCharacter(character);
+        if (ParsedCache.TryGetValue(key, out var cached)) return cached;
+        var raw = Volatile.Read(ref _json);
+        if (raw is null) return [];
+        try
+        {
+            var parsed = ArchetypeAdvisor.ParseCatalog(raw, key);
+            ParsedCache[key] = parsed;
+            return parsed;
+        }
+        catch
+        {
+            return [];
+        }
     }
 
     public async Task<IReadOnlyList<ArchetypeCluster>> GetAsync(string character, CancellationToken token = default)
     {
-        if (_json is not null) return TryGetCached(character);
+        if (Volatile.Read(ref _json) is not null) return TryGetCached(character);
         await Gate.WaitAsync(token);
         try
         {
-            if (_json is not null) return TryGetCached(character);
+            if (Volatile.Read(ref _json) is not null) return TryGetCached(character);
             var disk = AdvisorHost.CachePath("archetypes-eng-v1.json");
             string? text = null;
             if (File.Exists(disk) && (!AdvisorHost.Current.OnlineStatsEnabled || DateTime.UtcNow - File.GetLastWriteTimeUtc(disk) < TimeSpan.FromHours(24)))
             {
-                text = await File.ReadAllTextAsync(disk, token);
+                try
+                {
+                    var saved = await File.ReadAllTextAsync(disk, token);
+                    if ((await Task.Run(() => ArchetypeAdvisor.ParseCatalog(saved, "IRONCLAD"), token)).Count > 0)
+                        text = saved;
+                    else
+                        AdvisorIo.TryDeleteFile(disk);
+                }
+                catch (JsonException)
+                {
+                    AdvisorIo.TryDeleteFile(disk);
+                }
             }
             if (text is null && AdvisorHost.Current.OnlineStatsEnabled)
             {
-                text = await Http.GetStringAsync("https://spire-codex.com/api/runs/archetypes?lang=eng", token);
+                text = await AdvisorIo.ReadBoundedStringAsync(Http, "https://spire-codex.com/api/runs/archetypes?lang=eng", token);
                 var probe = text;
                 if ((await Task.Run(() => ArchetypeAdvisor.ParseCatalog(probe, "IRONCLAD"), token)).Count == 0)
                     throw new InvalidDataException("Spire Codex returned no archetypes.");
-                Directory.CreateDirectory(Path.GetDirectoryName(disk)!);
-                await File.WriteAllTextAsync(disk + ".tmp", text, token);
-                File.Move(disk + ".tmp", disk, true);
+                await AdvisorIo.WriteCacheAtomicallyAsync(disk, text, token);
             }
-            _json = text;
+            ParsedCache.Clear();
+            Volatile.Write(ref _json, text);
             return TryGetCached(character);
         }
         finally { Gate.Release(); }
@@ -625,7 +781,7 @@ internal sealed class ArchetypeCatalogClient
 
 internal sealed class EncounterDamageClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient Http = AdvisorIo.CreateHttpClient(TimeSpan.FromSeconds(30));
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static readonly Dictionary<string, RouteDamage> Cache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -657,22 +813,33 @@ internal sealed class EncounterDamageClient
             {
                 try
                 {
-                    var fresh = await Http.GetStringAsync($"https://spire-codex.com/api/runs/encounter-stats?act={act}&bracket=a10&limit=200", token);
+                    var fresh = await AdvisorIo.ReadBoundedStringAsync(Http, $"https://spire-codex.com/api/runs/encounter-stats?act={act}&bracket=a10&limit=200", token);
                     var probe = await Task.Run(() => RoutePlanner.ParseDamage(fresh, character), token);
                     if (probe.Monster <= 0) throw new InvalidDataException("Spire Codex returned no encounter stats.");
-                    Directory.CreateDirectory(Path.GetDirectoryName(disk)!);
-                    await File.WriteAllTextAsync(disk + ".tmp", fresh, token);
-                    File.Move(disk + ".tmp", disk, true);
+                    await AdvisorIo.WriteCacheAtomicallyAsync(disk, fresh, token);
                     json = fresh;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
                 {
                     AdvisorHost.Current.Log("Encounter stats fetch failed: " + ex.Message);
-                    if (File.Exists(disk)) json = await File.ReadAllTextAsync(disk, token);
+                    if (File.Exists(disk))
+                    {
+                        try { json = await File.ReadAllTextAsync(disk, token); }
+                        catch { AdvisorIo.TryDeleteFile(disk); }
+                    }
                 }
             }
             if (json is null) return fallback;
-            var parsed = await Task.Run(() => RoutePlanner.ParseDamage(json, character), token);
+            RouteDamage parsed;
+            try
+            {
+                parsed = await Task.Run(() => RoutePlanner.ParseDamage(json, character), token);
+            }
+            catch (JsonException)
+            {
+                AdvisorIo.TryDeleteFile(disk);
+                return fallback;
+            }
             var result = new RouteDamage(
                 parsed.Monster > 0 ? parsed.Monster : fallback.Monster,
                 parsed.Elite > 0 ? parsed.Elite : fallback.Elite,
@@ -687,17 +854,23 @@ internal sealed class EncounterDamageClient
 
 internal sealed class PickCoachClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(6) };
+    private static readonly HttpClient Http = AdvisorIo.CreateHttpClient(TimeSpan.FromSeconds(6));
     private static readonly object Gate = new();
     private static readonly Dictionary<string, (DateTimeOffset Until, CoachAdvice? Advice)> Cache = new(StringComparer.Ordinal);
 
-    public CoachAdvice? TryGetImmediate(AdvisorRunContext context, IEnumerable<string> offer)
+    public bool TryGetImmediate(AdvisorRunContext context, IEnumerable<string> offer, out CoachAdvice? advice)
     {
         var key = BuildKey(context, offer);
         lock (Gate)
         {
-            return Cache.TryGetValue(key, out var cached) && cached.Until > DateTimeOffset.UtcNow ? cached.Advice : null;
+            if (Cache.TryGetValue(key, out var cached) && cached.Until > DateTimeOffset.UtcNow)
+            {
+                advice = cached.Advice;
+                return true;
+            }
         }
+        advice = null;
+        return false;
     }
 
     public async Task<CoachAdvice?> GetAsync(AdvisorRunContext context, IEnumerable<string> offer, CancellationToken token = default)
@@ -719,11 +892,26 @@ internal sealed class PickCoachClient
         }
         var character = AdvisorIds.NormalizeCharacter(context.Character).ToUpperInvariant();
         var query = $"character={Uri.EscapeDataString(character)}&cards={Uri.EscapeDataString(string.Join(',', context.Cards))}&relics={Uri.EscapeDataString(string.Join(',', context.Relics))}&offer={Uri.EscapeDataString(string.Join(',', offered))}&lang=eng";
-        using var response = await Http.GetAsync("https://spire-codex.com/api/runs/pick-coach?" + query, token);
-        response.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
+        var fullUrl = "https://spire-codex.com/api/runs/pick-coach?" + query;
+        if (fullUrl.Length > AdvisorIo.MaxPickCoachUrlLength)
+        {
+            lock (Gate) Cache[key] = (DateTimeOffset.UtcNow.AddMinutes(10), null);
+            return null;
+        }
+        string body;
+        try
+        {
+            body = await AdvisorIo.ReadBoundedStringAsync(Http, fullUrl, token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+        {
+            lock (Gate) Cache[key] = (DateTimeOffset.UtcNow.AddMinutes(2), null);
+            AdvisorHost.Current.Log("PickCoach request failed: " + ex.Message);
+            return null;
+        }
+        using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
-        if (!root.TryGetProperty("available", out var available) || !available.GetBoolean())
+        if (!root.TryGetProperty("available", out var available) || available.ValueKind != JsonValueKind.True)
         {
             lock (Gate) Cache[key] = (DateTimeOffset.UtcNow.AddMinutes(3), null);
             return null;

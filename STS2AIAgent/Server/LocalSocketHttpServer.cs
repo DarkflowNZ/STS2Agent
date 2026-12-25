@@ -146,7 +146,7 @@ internal sealed class LocalSocketHttpServer : IDisposable
             return;
         }
 
-        var response = new SocketResponseData(network, lease.TryPromoteToSse);
+        var response = new SocketResponseData(client, network, lease.TryPromoteToSse);
         var context = new SocketRequestContext(parsed, response, connectionCts.Token);
         try
         {
@@ -315,7 +315,7 @@ internal sealed class LocalSocketHttpServer : IDisposable
                 if (ContainsInvalidControlOrLineBreak(line)) return null;
                 var colon = line.IndexOf(':');
                 if (colon <= 0) return null;
-                var key = line[..colon].Trim();
+                var key = line[..colon];
                 var value = line[(colon + 1)..].Trim();
                 if (key.Length == 0 || ContainsInvalidHeaderNameChar(key)) return null;
                 if (key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
@@ -334,6 +334,7 @@ internal sealed class LocalSocketHttpServer : IDisposable
             }
 
             if (hasTransferEncoding && contentLength.HasValue) return null; // CL + TE smuggling guard
+            if (parts[2] == "HTTP/1.1" && (!headers.TryGetValue("Host", out var hostValue) || string.IsNullOrWhiteSpace(hostValue))) return null;
 
             return new ParsedHead(
                 parts[0].ToUpperInvariant(),
@@ -455,7 +456,7 @@ internal sealed class LocalSocketHttpServer : IDisposable
     }
 
     /// <summary>Reads one request off the socket: head, then a bounded body.</summary>
-    private sealed class SocketRequestReader(Stream stream, int port, TimeSpan readTimeout)
+    internal sealed class SocketRequestReader(Stream stream, int port, TimeSpan readTimeout)
     {
         private readonly byte[] _buffer = new byte[ReadBufferBytes];
         private int _start;
@@ -757,6 +758,8 @@ internal sealed class LocalSocketHttpServer : IDisposable
         private readonly Func<bool> _promoteToSse;
         private readonly SemaphoreSlim _writeLock = new(1, 1);
         private readonly WriteThroughStream _outputStream;
+        private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(15);
+        private readonly Socket _socket;
         private int _status = 200;
         private string? _contentType;
         private Encoding? _encoding;
@@ -766,8 +769,9 @@ internal sealed class LocalSocketHttpServer : IDisposable
         private volatile bool _completed;
         private readonly Dictionary<string, string> _headers = new(StringComparer.OrdinalIgnoreCase);
 
-        public SocketResponseData(Stream stream, Func<bool> promoteToSse)
+        public SocketResponseData(Socket socket, Stream stream, Func<bool> promoteToSse)
         {
+            _socket = socket;
             _stream = stream;
             _promoteToSse = promoteToSse;
             _outputStream = new WriteThroughStream(this);
@@ -796,52 +800,74 @@ internal sealed class LocalSocketHttpServer : IDisposable
 
         public override void EnableStreaming()
         {
+            TryEnableStreaming();
+        }
+
+        internal override bool TryEnableStreaming()
+        {
+            if (!_promoteToSse())
+            {
+                return false;
+            }
             _streaming = true;
-            _promoteToSse();
+            return true;
         }
 
         public override async Task CompleteAsync()
         {
             if (_completed) return;
-            await _writeLock.WaitAsync().ConfigureAwait(false);
+            using var writeCts = new CancellationTokenSource(WriteTimeout);
+            await _writeLock.WaitAsync(writeCts.Token).ConfigureAwait(false);
             try
             {
                 if (_completed) return;
-                await WriteHeadIfNeededLockedAsync(CancellationToken.None).ConfigureAwait(false);
-                if (_streaming) await _stream.WriteAsync(LastChunk).ConfigureAwait(false);
-                await _stream.FlushAsync().ConfigureAwait(false);
+                await WriteHeadIfNeededLockedAsync(writeCts.Token).ConfigureAwait(false);
+                if (_streaming) await _stream.WriteAsync(LastChunk, writeCts.Token).ConfigureAwait(false);
+                await _stream.FlushAsync(writeCts.Token).ConfigureAwait(false);
                 _completed = true;
                 _stream.Dispose();
             }
             finally { _writeLock.Release(); }
         }
 
-        public override void Abort() { _completed = true; try { _stream.Dispose(); } catch (Exception) { } }
+        public override void Abort()
+        {
+            _completed = true;
+            try { _socket.Shutdown(SocketShutdown.Both); } catch (Exception) { }
+            try { _stream.Dispose(); } catch (Exception) { }
+            try { _socket.Close(); } catch (Exception) { }
+        }
 
         internal async Task WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            writeCts.CancelAfter(WriteTimeout);
+            var token = writeCts.Token;
+            await _writeLock.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                await WriteHeadIfNeededLockedAsync(cancellationToken).ConfigureAwait(false);
+                await WriteHeadIfNeededLockedAsync(token).ConfigureAwait(false);
                 if (buffer.IsEmpty) return;
                 if (_streaming)
                 {
-                    await _stream.WriteAsync(Encoding.ASCII.GetBytes($"{buffer.Length:x}\r\n"), cancellationToken).ConfigureAwait(false);
-                    await _stream.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
-                    await _stream.WriteAsync(CrLf, cancellationToken).ConfigureAwait(false);
+                    await _stream.WriteAsync(Encoding.ASCII.GetBytes($"{buffer.Length:x}\r\n"), token).ConfigureAwait(false);
+                    await _stream.WriteAsync(buffer, token).ConfigureAwait(false);
+                    await _stream.WriteAsync(CrLf, token).ConfigureAwait(false);
                     return;
                 }
 
-                await _stream.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+                await _stream.WriteAsync(buffer, token).ConfigureAwait(false);
             }
             finally { _writeLock.Release(); }
         }
 
         internal async Task FlushAsync(CancellationToken cancellationToken = default)
         {
-            await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try { if (!_completed) await _stream.FlushAsync(cancellationToken).ConfigureAwait(false); }
+            using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            writeCts.CancelAfter(WriteTimeout);
+            var token = writeCts.Token;
+            await _writeLock.WaitAsync(token).ConfigureAwait(false);
+            try { if (!_completed) await _stream.FlushAsync(token).ConfigureAwait(false); }
             finally { _writeLock.Release(); }
         }
 

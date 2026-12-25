@@ -272,7 +272,7 @@ internal sealed partial class AgentRuntime
 
     public bool TryResetSessionStats(out string message)
     {
-        if (!SessionBudgetLimits.CanResetSessionStats(PlayRunning, PlayPhase) || Volatile.Read(ref _strategyRefreshInFlight) != 0)
+        if (!_turnGate.Wait(0))
         {
             message = Loc.T("自动游玩进行中，不能清零计数。请先暂停；暂停和继续不会清零。");
             SetStatus(message);
@@ -280,17 +280,33 @@ internal sealed partial class AgentRuntime
             return false;
         }
 
-        lock (_gate)
+        try
         {
-            _sessionUsage = LlmUsage.Empty;
-            _sessionRequests = 0;
-            _sessionUsageKnown = false;
-            _contextRequests.Clear();
-            _contextPeak = 0;
-            _jevAcceptedTurns = 0;
-            _jevFallbackTurns = 0;
-            _budgetGuard = _settings.CreateBudgetGuard();
-            _proactiveChat.Reset();
+            if (!SessionBudgetLimits.CanResetSessionStats(PlayRunning, PlayPhase) || Volatile.Read(ref _strategyRefreshInFlight) != 0)
+            {
+                message = Loc.T("自动游玩进行中，不能清零计数。请先暂停；暂停和继续不会清零。");
+                SetStatus(message);
+                RaiseChanged();
+                return false;
+            }
+
+            lock (_gate)
+            {
+                _sessionUsage = LlmUsage.Empty;
+                _sessionRequests = 0;
+                _sessionUsageKnown = false;
+                _contextRequests.Clear();
+                _contextPeak = 0;
+                _jevAcceptedTurns = 0;
+                _jevFallbackTurns = 0;
+                _budgetGuard.UpdateLimits(_settings.MaxSessionTokens, _settings.MaxSessionRequests);
+                _budgetGuard.ResetCounts();
+                _proactiveChat.Reset();
+            }
+        }
+        finally
+        {
+            _turnGate.Release();
         }
 
         message = Loc.T("已清零本次会话的计数。上限未改，继续游玩会重新计数。");
@@ -373,6 +389,14 @@ internal sealed partial class AgentRuntime
             LocalDualInstanceLauncher.TryCloseCompanion();
         }
         NativeMcpServer.Runtime?.SetEnabled(false, McpEndpointUrl());
+        IDisposable? deciderToDispose = null;
+        lock (_gate)
+        {
+            deciderToDispose = _jevDecider as IDisposable;
+            _jevDecider = null;
+            _jevDeciderFingerprint = string.Empty;
+        }
+        deciderToDispose?.Dispose();
         try
         {
             _lifetime.Cancel();
@@ -441,13 +465,20 @@ internal sealed partial class AgentRuntime
 
     public AgentSettings ReloadSettings()
     {
-        var loaded = _store.Load();
-        lock (_gate)
+        AgentSettings loaded;
+        lock (_settingsSaveGate)
         {
-            _settings = loaded;
-            _budgetGuard.UpdateLimits(loaded.MaxSessionTokens, loaded.MaxSessionRequests);
+            loaded = _store.Load();
+            lock (_gate)
+            {
+                _settings = loaded;
+                _budgetGuard.UpdateLimits(loaded.MaxSessionTokens, loaded.MaxSessionRequests);
+                if (!loaded.ShowThinkingInChat) _liveThought.Reset();
+            }
         }
 
+        CancelStrategyRefresh();
+        ApplyMcpFromSettings();
         RaiseChanged();
         return loaded;
     }
@@ -898,6 +929,7 @@ internal sealed partial class AgentRuntime
             await AutoPlayRecovery.RunAsync(async token =>
             {
                 // Recovery owns the turn gate through receipt accounting.
+                moment = ProactiveChatMoment.None;
                 try
                 {
                     _requestingModel = true;

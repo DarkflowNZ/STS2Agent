@@ -123,6 +123,8 @@ internal static class CoopLaunchPolicy
 
         var cloned = SettingsClone.Clone(loaded);
         cloned.McpEnabled = false;
+        cloned.SpireNetEnabled = false;
+        cloned.SpireNetAdapterPath = string.Empty;
         cloned.TurboRestoreFastMode = null;
         cloned.SpectatorHighlightMs = 0;
         cloned.EnsureValidShape();

@@ -20,23 +20,31 @@ internal sealed class AdvisorService
 
     private readonly object _warmGate = new();
     private string? _lastWarmKey;
+    private DateTimeOffset _warmRetryAfter = DateTimeOffset.MinValue;
     private readonly HashSet<string> _pendingCoachKeys = new(StringComparer.OrdinalIgnoreCase);
 
     public void EnsureWarmed(AdvisorRunContext context)
     {
-        if (!AdvisorHost.Current.OnlineStatsEnabled) return;
+        var online = AdvisorHost.Current.OnlineStatsEnabled;
         var character = AdvisorIds.NormalizeCharacter(context.Character);
-        var key = $"{character}|{context.Bracket}|{Math.Clamp(context.Act, 1, 3)}|{AdvisorHost.Current.GameVersion ?? ""}";
+        var key = $"{character}|{context.Bracket}|{Math.Clamp(context.Act, 1, 3)}|{AdvisorHost.Current.GameVersion ?? ""}|{(online ? "on" : "off")}";
         lock (_warmGate)
         {
-            if (string.Equals(_lastWarmKey, key, StringComparison.Ordinal)) return;
+            if (string.Equals(_lastWarmKey, key, StringComparison.Ordinal) && DateTimeOffset.UtcNow >= _warmRetryAfter && _warmRetryAfter == DateTimeOffset.MinValue) return;
+            if (string.Equals(_lastWarmKey, key, StringComparison.Ordinal) && DateTimeOffset.UtcNow < _warmRetryAfter) return;
             _lastWarmKey = key;
+            _warmRetryAfter = DateTimeOffset.MinValue;
         }
 
         _ = Task.Run(async () =>
         {
             try
             {
+                // Pre-warm bundled calibrated models off the game thread so first BuildStatePayload never stalls.
+                _ = RunHistoryInsights.ExpectedDeckSize(character, 1);
+                _ = SegmentRiskModel.Assess(context);
+                _ = ScoreWeights.Current;
+
                 await Task.WhenAll(
                     _cards.GetAsync(),
                     _relicNames.GetAsync(),
@@ -51,6 +59,13 @@ internal sealed class AdvisorService
             catch (Exception ex)
             {
                 AdvisorHost.Current.Log("Advisor cache warm failed: " + ex.Message);
+                lock (_warmGate)
+                {
+                    if (string.Equals(_lastWarmKey, key, StringComparison.Ordinal))
+                    {
+                        _warmRetryAfter = DateTimeOffset.UtcNow.AddSeconds(60);
+                    }
+                }
             }
         });
     }
@@ -61,13 +76,22 @@ internal sealed class AdvisorService
         var catalog = _cards.TryGetImmediate();
         var cardMetrics = _metrics.TryGetImmediate("cards", context.Bracket, context.Character)
             ?? new Dictionary<string, EntityMetric>(StringComparer.OrdinalIgnoreCase);
-        var coach = _pickCoach.TryGetImmediate(context, offeredCardIds);
-        if (coach is null && AdvisorHost.Current.OnlineStatsEnabled && offeredCardIds.Count > 0)
+        var hasCoachCache = _pickCoach.TryGetImmediate(context, offeredCardIds, out var coach);
+        if (!hasCoachCache && AdvisorHost.Current.OnlineStatsEnabled && offeredCardIds.Count > 0)
         {
             TriggerPickCoach(context, offeredCardIds);
         }
 
-        var coachMap = coach?.Offers.ToDictionary(x => AdvisorIds.NormalizeId(x.Id), StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, CoachOffer>? coachMap = null;
+        if (coach != null)
+        {
+            coachMap = new Dictionary<string, CoachOffer>(StringComparer.OrdinalIgnoreCase);
+            foreach (var offer in coach.Offers)
+            {
+                var norm = AdvisorIds.NormalizeId(offer.Id);
+                coachMap.TryAdd(norm, offer);
+            }
+        }
         var (direction, _) = ArchetypeAdvisor.Current(context, coach, ArchetypeCatalogClient.TryGetCached(context.Character));
         var assessment = DeckBuildScoring.Evaluate(context, offeredCardIds, catalog, cardMetrics, coachMap, upgradedIds, direction);
         var verdict = TakeSkipModel.Evaluate(assessment);
@@ -162,7 +186,19 @@ internal sealed class AdvisorService
         var catalog = _cards.TryGetImmediate();
         var risk = SegmentRiskModel.Assess(context);
         var upgrade = DeckActionPlanner.BestUpgrade(context, catalog);
-        var effectiveExtras = extras ?? new CampfireAdvisor.CampfireExtras(RemovalTargets: DeckActionPlanner.RemovalTargets(context.Cards, catalog));
+        decimal? weakestTeammateHp = null;
+        if (context.Teammates.Count > 0)
+        {
+            foreach (var mate in context.Teammates)
+            {
+                if (mate.MaxHp <= 0) continue;
+                var share = Math.Clamp((decimal)mate.Hp / mate.MaxHp, 0m, 1m);
+                if (weakestTeammateHp is null || share < weakestTeammateHp.Value) weakestTeammateHp = share;
+            }
+        }
+        var effectiveExtras = extras ?? new CampfireAdvisor.CampfireExtras(
+            WeakestTeammateHp: weakestTeammateHp,
+            RemovalTargets: DeckActionPlanner.RemovalTargets(context.Cards, catalog));
         var advice = CampfireAdvisor.Advise(context, optionIds, healAmount, risk.IsAvailable ? risk.Probability : null, upgrade, effectiveExtras);
 
         return new
@@ -193,12 +229,15 @@ internal sealed class AdvisorService
             risk.IsAvailable ? risk.Probability : null, bridgeAdvice);
         var best = EventAdvisor.Best(rated);
 
+        var bestPos = best is null ? -1 : Array.IndexOf(rated.ToArray(), best);
+        var bestIndex = best is null ? -1 : (best.Choice.Index >= 0 ? best.Choice.Index : bestPos);
+
         return new
         {
-            best_option_index = best is null ? -1 : Array.IndexOf(rated.ToArray(), best),
+            best_option_index = bestIndex,
             options = rated.Select((r, i) => new
             {
-                i,
+                i = r.Choice.Index >= 0 ? r.Choice.Index : i,
                 source = r.Source,
                 lift_pp = r.Lift,
                 samples = r.Samples,

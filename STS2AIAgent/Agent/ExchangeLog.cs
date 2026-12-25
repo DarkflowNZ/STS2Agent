@@ -164,6 +164,7 @@ internal sealed class ExchangeLog
 
     private sealed class FileDedupState
     {
+        public const int MaxSystemPrompts = 32;
         public Dictionary<string, string> SystemPromptIds { get; } = new(StringComparer.Ordinal);
         public string[]? LastToolNames { get; set; }
         public bool HasRunId { get; set; }
@@ -172,10 +173,34 @@ internal sealed class ExchangeLog
         public string? LastModel { get; set; }
         public string? LastChannel { get; set; }
         public JsonObject? LastUserState { get; set; }
+        public string? LastUserStatePrefix { get; set; }
+
+        public FileDedupState Clone()
+        {
+            var copy = new FileDedupState
+            {
+                LastToolNames = LastToolNames,
+                HasRunId = HasRunId,
+                LastRunId = LastRunId,
+                LastSource = LastSource,
+                LastModel = LastModel,
+                LastChannel = LastChannel,
+                LastUserState = LastUserState?.DeepClone() as JsonObject,
+                LastUserStatePrefix = LastUserStatePrefix
+            };
+            foreach (var (k, v) in SystemPromptIds)
+            {
+                copy.SystemPromptIds[k] = v;
+            }
+            return copy;
+        }
     }
 
+    private const int MaxTrackedFiles = 16;
+    private const int MaxRetainedRunFiles = 30;
     private readonly object _gate = new();
     private readonly List<ExchangeRecord> _entries = new();
+    private readonly LinkedList<string> _fileStateOrder = new();
     private readonly Dictionary<string, FileDedupState> _fileStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _directory;
     private readonly int _capacity;
@@ -259,29 +284,80 @@ internal sealed class ExchangeLog
         {
             System.IO.Directory.CreateDirectory(_directory);
             var path = FilePathFor(entry.run_id);
-            if (!File.Exists(path))
+            var isNewFile = !File.Exists(path);
+            if (isNewFile)
             {
-                _fileStates.Remove(path);
+                RemoveFileState(path);
+                PruneOldRunFilesBestEffort();
             }
             else if (new FileInfo(path).Length >= _maxFileBytes)
             {
                 File.Move(path, path + ".previous", overwrite: true);
-                _fileStates.Remove(path);
+                RemoveFileState(path);
             }
 
-            if (!_fileStates.TryGetValue(path, out var state))
-            {
-                state = new FileDedupState();
-                _fileStates[path] = state;
-            }
+            var tentativeState = _fileStates.TryGetValue(path, out var existing)
+                ? existing.Clone()
+                : new FileDedupState();
 
-            var compact = CompactForJsonl(entry, state);
+            var compact = CompactForJsonl(entry, tentativeState);
             var line = JsonSerializer.Serialize(compact, JsonOptions) + Environment.NewLine;
             File.AppendAllText(path, line);
+
+            // Commit dedup state only after the JSONL line actually reached disk.
+            SetFileState(path, tentativeState);
         }
         catch (Exception)
         {
             // Exchange recording is strictly best-effort and must never stop gameplay.
+        }
+    }
+
+    private void RemoveFileState(string path)
+    {
+        if (_fileStates.Remove(path))
+        {
+            var node = _fileStateOrder.First;
+            while (node != null)
+            {
+                var next = node.Next;
+                if (string.Equals(node.Value, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    _fileStateOrder.Remove(node);
+                }
+                node = next;
+            }
+        }
+    }
+
+    private void SetFileState(string path, FileDedupState state)
+    {
+        RemoveFileState(path);
+        _fileStates[path] = state;
+        _fileStateOrder.AddLast(path);
+        while (_fileStateOrder.Count > MaxTrackedFiles && _fileStateOrder.First is { } oldest)
+        {
+            _fileStateOrder.RemoveFirst();
+            _fileStates.Remove(oldest.Value);
+        }
+    }
+
+    private void PruneOldRunFilesBestEffort()
+    {
+        try
+        {
+            var files = new DirectoryInfo(_directory)
+                .GetFiles("*.jsonl")
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .Skip(MaxRetainedRunFiles)
+                .ToArray();
+            foreach (var file in files)
+            {
+                try { file.Delete(); } catch { }
+            }
+        }
+        catch
+        {
         }
     }
 
@@ -445,9 +521,14 @@ internal sealed class ExchangeLog
                 return new CompactExchangeMessage(message.role, @ref: existingId);
             }
 
-            var newId = "s" + (state.SystemPromptIds.Count + 1);
-            state.SystemPromptIds[message.content] = newId;
-            return new CompactExchangeMessage(message.role, id: newId, content: message.content);
+            if (state.SystemPromptIds.Count < FileDedupState.MaxSystemPrompts)
+            {
+                var newId = "s" + (state.SystemPromptIds.Count + 1);
+                state.SystemPromptIds[message.content] = newId;
+                return new CompactExchangeMessage(message.role, id: newId, content: message.content);
+            }
+
+            return new CompactExchangeMessage(message.role, content: message.content);
         }
 
         if (string.Equals(message.role, "user", StringComparison.Ordinal)
@@ -455,11 +536,13 @@ internal sealed class ExchangeLog
             && message.reasoning == null
             && message.tool_call_id == null
             && message.tool_calls == null
-            && TryParseJsonObject(message.content, out var stateObj))
+            && TryParseUserStateObject(message.content, out var stateObj, out var statePrefix))
         {
             var previous = state.LastUserState;
+            var samePrefix = string.Equals(state.LastUserStatePrefix, statePrefix, StringComparison.Ordinal);
             state.LastUserState = stateObj;
-            if (previous != null)
+            state.LastUserStatePrefix = statePrefix;
+            if (previous != null && samePrefix)
             {
                 var diff = ComputeJsonDiff(previous, stateObj);
                 if (diff.Count == 0)
@@ -483,7 +566,7 @@ internal sealed class ExchangeLog
 
             return new CompactExchangeMessage(
                 message.role,
-                content: stateObj,
+                content: statePrefix.Length == 0 ? (object)stateObj : message.content,
                 has_image: message.has_image ? true : null);
         }
 
@@ -494,6 +577,38 @@ internal sealed class ExchangeLog
             tool_call_id: message.tool_call_id,
             tool_calls: message.tool_calls,
             has_image: message.has_image ? true : null);
+    }
+
+    private static readonly string[] UserStatePrefixes =
+    {
+        "Latest compact game state:\n",
+        "Current compact game state:\n"
+    };
+
+    private static bool TryParseUserStateObject(string text, out JsonObject obj, out string prefix)
+    {
+        foreach (var candidate in UserStatePrefixes)
+        {
+            if (text.StartsWith(candidate, StringComparison.Ordinal))
+            {
+                var tail = text[candidate.Length..];
+                if (TryParseJsonObject(tail, out obj))
+                {
+                    prefix = candidate;
+                    return true;
+                }
+                break;
+            }
+        }
+
+        if (TryParseJsonObject(text, out obj))
+        {
+            prefix = string.Empty;
+            return true;
+        }
+
+        prefix = string.Empty;
+        return false;
     }
 
     private static bool TryParseJsonObject(string text, out JsonObject obj)
